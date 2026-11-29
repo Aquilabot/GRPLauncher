@@ -19,13 +19,22 @@ only when you use it:
   `mumble://<nickname>@host:port/channel` link to your own Mumble program, which connects to the voice server with your
   nickname. The launcher itself sends no voice and no password.
 
+- **Crash reports** (since version 27): when the game has crashed, its own crash reporter leaves a report in the
+  game folder (`BloombergReports/Exception_*`, sometimes with a minidump: a snapshot of the game's memory at the
+  crash). After you sign in and after the game closes, the launcher sends each new report once to the server
+  (`POST /crash`) with your session token, its minidump when there is one (up to 2 MB), the last 200 lines of
+  `grp-client.log` (what the client improvements did) and the first 8 characters of the hash of `version.dll`, so the
+  server's operators can find out why it closed. Reports older than 14 days are not sent. `crash-sent.txt` next to
+  `settings.txt` lists the ones that went; `crashreports=0` in `settings.txt` turns this off.
+
 As with any connection, the server sees your IP address; it keeps it in its access log.
 
 What the launcher keeps on your computer: the nickname (never the password), the folder and the resolution you
 chose (client improvements and frame cap included), the number of the last news entry you saw, a log of its own actions, and the game files. On Windows they are next to the program; on Linux in
 `~/.config/GRPLauncher` and `~/.local/share/GRPLauncher`.
 
-It has no telemetry, analytics, advertising or crash reporting, and it contacts no other system. This program
+It has no telemetry, analytics or advertising, sends nothing but the game's own crash reports (above), and it
+contacts no other system. This program
 will not transfer any information to other networked systems unless specifically requested by the user or the
 person installing or operating it.
 

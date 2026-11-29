@@ -179,7 +179,7 @@ fn secret(name: &str, password: &str) -> String {
     hex::encode(out)
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' { (b as char).to_string() } else { format!("%{:02X}", b) }).collect()
 }
 
@@ -504,7 +504,7 @@ fn get_list_with(key: Option<&[u8; 32]>, root: &str, name: &str, seconds: u64) -
     Err(last)
 }
 
-fn sha256_file(file: &Path) -> std::io::Result<String> {
+pub(crate) fn sha256_file(file: &Path) -> std::io::Result<String> {
     let mut f = std::fs::File::open(file)?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
@@ -1884,6 +1884,8 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
     if a.len() == 4 && a[3] == "-" {
         a.truncate(3);
     }
+    // the crash reports of earlier runs not sent yet (crash.rs), while the game gets ready
+    crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
     let class_patches = if o.sync && a.len() >= 4 { fetch_slot_patches_from(a[3], "ui.txt") } else { Vec::new() };
     let profile_patches = if o.sync && a.len() >= 4 { fetch_slot_patches_from(a[3], "ui-profile.txt") } else { Vec::new() };
     let mut all_patches: Vec<SlotPatch> = Vec::with_capacity(class_patches.len() + profile_patches.len());
@@ -1907,7 +1909,10 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
         log("prepared, not started (--prepare-only)");
         return Ok(());
     }
-    run_game(game_dir, &format!("{}.{}", a[1], a[2]), progress, playing)
+    let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), progress, playing);
+    // a report the game wrote as it closed: a few seconds for the crash reporter to finish writing it
+    crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
+    r
 }
 
 /// The 32-bit DirectX 9 DLLs of the June 2010 runtime that the game needs and Windows 10 and 11 do not ship.

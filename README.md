@@ -79,7 +79,16 @@ Tauri 2 application: the window is plain HTML/JS in `ui/`, and the backend logic
 
 ### Architecture
 
-- `core.rs`: settings, the account service (`POST /login`, `POST /register` with `recovery=1`, `POST /reset` with an admin code or the recovery key, `POST /password`, `POST /recovery`, `POST /history`), self-update (`/launcher/version.txt`, `/launcher/GRPLauncher.exe`), the game folder check and download against the vault (`/files/<key>/manifest.txt`; the key comes back from sign-in), client improvements, resolution (`GraphicSettings.ini`), mouse sensitivity (`KeyMappingsPC.ini`), and starting the game with `/ForceDefaultSandbox=true /Sandbox=<server> /Port=<port> /OnlineAccessKey=<key>` (`127.0.0.1` and the relay's port with the tunnel, below).
+- `core.rs`: settings, the account service (`POST /login`, `POST /register` with `recovery=1`, `POST /reset` with an admin code or the recovery key, `POST /password`, `POST /recovery`, `POST /history`; `POST /crash` in `crash.rs`), self-update (`/launcher/version.txt`, `/launcher/GRPLauncher.exe`), the game folder check and download against the vault (`/files/<key>/manifest.txt`; the key comes back from sign-in), client improvements, resolution (`GraphicSettings.ini`), mouse sensitivity (`KeyMappingsPC.ini`), and starting the game with `/ForceDefaultSandbox=true /Sandbox=<server> /Port=<port> /OnlineAccessKey=<key>` (`127.0.0.1` and the relay's port with the tunnel, below).
+- `crash.rs`: the game's crash reports. After a sign-in and 5 s after the game exits, on a thread of its own (it never
+  holds up the game, and failures only go to `launcher.log`), it looks for `BloombergReports/Exception_*.breport` in the
+  game folder (and `Exception_*.txt` next to the game) younger than 14 days and not listed in `crash-sent.txt` (in the
+  settings folder), and sends up to 3, newest first, to `POST /crash` with the session token: the report, its minidump
+  (`Exception_*__.dmp.gz` or `.dmp`, left out over 2 MB), the last 200 lines of `grp-client.log` (or of
+  `grp-client.prev.log` when that one was written closer to the report), the launcher's version and the first 8 hex of
+  `version.dll`'s sha256, all in URL-safe base64. A report the server stored, or refused for good (`ERR name`, `size`,
+  `data`, `empty`), goes into `crash-sent.txt`; anything else (`ERR slow`, network) is tried again on the next pass.
+  Off with `crashreports=0` in `settings.txt` or `GRP_NO_CRASH_REPORTS` set. Server side: `QuazalWV/CrashReports2016.cs`.
 - `pipe.rs`: the game's launcher protocol on `\\.\pipe\Ghost_Recon_Phantoms`. The game signs in as `<name>.<session token>`.
 - `main.rs`: the Tauri commands for the window, and the headless CLI mode used in tests:
   `GRPLauncher.exe --user N --password P [--create] [--invite C] [--gamedir <folder>] [--nosync]`.
