@@ -25,7 +25,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
 }
 
 /// Of this launcher; the server tells when there is a newer one (/launcher/version.txt or /launcher/version-linux.txt) and may refuse older ones.
-pub const VERSION: u32 = 25;
+pub const VERSION: u32 = 26;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 
 pub struct Config {
@@ -1240,6 +1240,7 @@ pub struct ClientMods {
     pub max_fps: Option<u32>,    // None: the monitor's refresh rate (the DLL clamps it to 60-240)
     pub fov: Option<u32>,        // None: stock (~79.3 deg horizontal at 16:9); Some(70..=110)
     pub focal_length: bool,      // false: stock ADS curve; true: tan(cur_vfov/2) / tan(hip_vfov/2)
+    pub replay_ui: bool,         // the replay viewer (bar, cameras, scoreboard): ReplayUi=1 or 0
     pub ads_mult: Option<f32>,   // None: 1.0x; Some(0.1..=3.0)
     pub scope_mult: Option<f32>, // None: 1.0x; Some(0.1..=3.0)
     pub side_keys: [String; 2],  // the key each mouse side button presses, as the DLL names it; empty: none
@@ -1291,27 +1292,93 @@ pub fn parse_side_key(s: &str) -> String {
 
 /// The player's choice: on or off, plus frame cap, hipfire FOV, focal-length ADS scaling, ADS/scope multipliers, and
 /// the key of each mouse side button.
-pub fn client_mods(on: bool, max_fps: &str, fov: &str, focal_length: bool, ads_mult: &str, scope_mult: &str, side_keys: [&str; 2]) -> Option<ClientMods> {
+pub fn client_mods(on: bool, max_fps: &str, fov: &str, focal_length: bool, replay_ui: bool, ads_mult: &str, scope_mult: &str, side_keys: [&str; 2]) -> Option<ClientMods> {
     on.then(|| ClientMods {
         max_fps: max_fps.trim().parse().ok(),
         fov: parse_fov(fov),
         focal_length,
+        replay_ui,
         ads_mult: parse_mult(ads_mult),
         scope_mult: parse_mult(scope_mult),
         side_keys: side_keys.map(parse_side_key),
     })
 }
 
-fn format_client_ini(m: &ClientMods) -> String {
+fn format_client_ini(m: &ClientMods, old: &str) -> String {
     let max_fps = m.max_fps.map(|n| n.to_string()).unwrap_or_default();
     let fov = m.fov.map(|n| n.to_string()).unwrap_or_default();
     let focal = if m.focal_length { 1 } else { 0 };
     let ads = m.ads_mult.map(|v| format!("{:.2}", v)).unwrap_or_else(|| "1.0".into());
     let scope = m.scope_mult.map(|v| format!("{:.2}", v)).unwrap_or_else(|| "1.0".into());
-    format!(
-        "[Client]\r\nMaxFps={}\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov={}\r\nFocalLengthScaling={}\r\nAdsMultiplier={}\r\nScopeMultiplier={}\r\nSideButton1={}\r\nSideButton2={}\r\n",
-        max_fps, fov, focal, ads, scope, m.side_keys[0], m.side_keys[1]
-    )
+    let managed = [
+        ("MaxFps", max_fps),
+        ("UnlockResolutions", "1".to_string()),
+        ("UnlockMouseCap", "1".to_string()),
+        ("Fov", fov),
+        ("FocalLengthScaling", focal.to_string()),
+        ("AdsMultiplier", ads),
+        ("ScopeMultiplier", scope),
+        ("SideButton1", m.side_keys[0].clone()),
+        ("SideButton2", m.side_keys[1].clone()),
+        ("ReplayUi", if m.replay_ui { "1" } else { "0" }.to_string()),
+    ];
+    merge_client_ini(old, &managed)
+}
+
+/// Sets the launcher's keys in `[Client]` of an existing grp-client.ini and keeps everything else as it was: the
+/// player's own keys (the DLL reads more than the launcher writes), comments and other sections. Key names match
+/// ignoring case, like GetPrivateProfileString; a managed key keeps its place (a repeat is dropped) and the ones that
+/// were missing go at the end of `[Client]`. Lines come out CRLF-terminated.
+fn merge_client_ini(old: &str, managed: &[(&str, String)]) -> String {
+    let lines: Vec<&str> = old.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut done = vec![false; managed.len()];
+    let mut in_client = false;
+    let mut seen_client = false;
+    // Adds the managed keys not yet written, right after the last non-blank line of the section being closed.
+    fn flush(out: &mut Vec<String>, managed: &[(&str, String)], done: &mut [bool]) {
+        let mut at = out.len();
+        while at > 0 && out[at - 1].trim().is_empty() {
+            at -= 1;
+        }
+        let missing: Vec<String> = managed.iter().enumerate().filter(|(i, _)| !done[*i]).map(|(_, (k, v))| format!("{}={}", k, v)).collect();
+        done.iter_mut().for_each(|d| *d = true);
+        out.splice(at..at, missing);
+    }
+    for line in lines {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            if in_client {
+                flush(&mut out, managed, &mut done);
+            }
+            in_client = t[1..t.len() - 1].trim().eq_ignore_ascii_case("Client");
+            seen_client |= in_client;
+            out.push(line.to_string());
+            continue;
+        }
+        if in_client {
+            if let Some((key, _)) = t.split_once('=') {
+                if let Some(i) = managed.iter().position(|(k, _)| k.eq_ignore_ascii_case(key.trim())) {
+                    if !done[i] {
+                        done[i] = true;
+                        out.push(format!("{}={}", managed[i].0, managed[i].1));
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push(line.to_string());
+    }
+    if in_client {
+        flush(&mut out, managed, &mut done);
+    } else if !seen_client {
+        while out.last().map_or(false, |l| l.trim().is_empty()) {
+            out.pop();
+        }
+        out.push("[Client]".to_string());
+        flush(&mut out, managed, &mut done);
+    }
+    out.iter().map(|l| format!("{}\r\n", l)).collect()
 }
 
 /// Brings a DLL in the game folder up to the one published next to the vault: client/<name>.txt holds
@@ -1349,14 +1416,16 @@ fn set_client_mods(vault_key: Option<&str>, game_dir: &Path, mods: Option<Client
             log(&format!("client dll not updated: {}", e));
         }
     }
-    let _ = std::fs::write(&ini, format_client_ini(&m));
+    let old = std::fs::read(&ini).map(|b| String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string()).unwrap_or_default();
+    let _ = std::fs::write(&ini, format_client_ini(&m, &old));
     let max_fps = m.max_fps.map(|n| n.to_string()).unwrap_or_else(|| "auto".into());
     let fov = m.fov.map(|n| n.to_string()).unwrap_or_else(|| "stock".into());
     log(&format!(
-        "client improvements on: max fps {}, fov {}, focal {}, ads {:.2}, scope {:.2}, side buttons '{}' '{}'",
+        "client improvements on: max fps {}, fov {}, focal {}, replay ui {}, ads {:.2}, scope {:.2}, side buttons '{}' '{}'",
         max_fps,
         fov,
         if m.focal_length { 1 } else { 0 },
+        if m.replay_ui { 1 } else { 0 },
         m.ads_mult.unwrap_or(1.0),
         m.scope_mult.unwrap_or(1.0),
         m.side_keys[0],
@@ -2292,23 +2361,40 @@ mod tests {
     }
 
     #[test]
+    fn client_ini_keeps_what_the_launcher_does_not_manage() {
+        let m = client_mods(true, "144", "", false, false, "", "", ["", ""]).unwrap();
+        let old = "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nmaxfps=60\r\nReplayToggle=F5\r\nMAXFPS=75\r\nReplayUi=1\r\n\r\n[Tail]\r\nx=y\r\n";
+        let new = format_client_ini(&m, old);
+        assert_eq!(
+            new,
+            "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nMaxFps=144\r\nReplayToggle=F5\r\nReplayUi=0\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\n\r\n[Tail]\r\nx=y\r\n"
+        );
+        assert_eq!(format_client_ini(&m, &new), new, "a second pass changes nothing");
+        // LF-only input comes out CRLF; a file with no [Client] gets one at the end.
+        let lf = format_client_ini(&m, "[Other]\nz=1\n");
+        assert!(lf.starts_with("[Other]\r\nz=1\r\n[Client]\r\nMaxFps=144\r\n") && !lf.replace("\r\n", "").contains('\n'));
+        assert_eq!(format_client_ini(&m, ""), format_client_ini(&m, "\r\n"));
+    }
+
+    #[test]
     fn formats_client_ini_with_phase2_options() {
-        let m = client_mods(true, "144", "100", true, "1,25", "0.75", ["f", "Key_numpad1"]).unwrap();
+        let m = client_mods(true, "144", "100", true, true, "1,25", "0.75", ["f", "Key_numpad1"]).unwrap();
         assert_eq!(m.max_fps, Some(144));
         assert_eq!(m.fov, Some(100));
         assert!(m.focal_length);
+        assert!(m.replay_ui);
         assert_eq!(m.ads_mult, Some(1.25));
         assert_eq!(m.scope_mult, Some(0.75));
         assert_eq!(
-            format_client_ini(&m),
-            "[Client]\r\nMaxFps=144\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=100\r\nFocalLengthScaling=1\r\nAdsMultiplier=1.25\r\nScopeMultiplier=0.75\r\nSideButton1=F\r\nSideButton2=Numpad1\r\n"
+            format_client_ini(&m, ""),
+            "[Client]\r\nMaxFps=144\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=100\r\nFocalLengthScaling=1\r\nAdsMultiplier=1.25\r\nScopeMultiplier=0.75\r\nSideButton1=F\r\nSideButton2=Numpad1\r\nReplayUi=1\r\n"
         );
-        let def = client_mods(true, "", "", false, "", "", ["", "F13\r\nMaxFps=1"]).unwrap();
+        let def = client_mods(true, "", "", false, true, "", "", ["", "F13\r\nMaxFps=1"]).unwrap();
         assert_eq!(
-            format_client_ini(&def),
-            "[Client]\r\nMaxFps=\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\n"
+            format_client_ini(&def, ""),
+            "[Client]\r\nMaxFps=\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nReplayUi=1\r\n"
         );
-        assert_eq!(client_mods(false, "144", "100", true, "1.5", "0.5", ["F", "C"]), None);
+        assert_eq!(client_mods(false, "144", "100", true, true, "1.5", "0.5", ["F", "C"]), None);
         for (given, kept) in [("q", "Q"), ("5", "5"), ("F9", "F9"), ("f12", "F12"), ("F0", ""), ("F13", ""), ("prior", "Prior"), ("Key_Home", "Home"), ("NUMPAD0", "Numpad0"), ("Escape", ""), ("QQ", "")] {
             assert_eq!(parse_side_key(given), kept, "{}", given);
         }

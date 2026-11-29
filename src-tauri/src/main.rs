@@ -37,6 +37,7 @@ struct State {
     maxfps: String,     // empty: the monitor's refresh rate
     fov: String,        // empty: stock (~79.3 deg horizontal at 16:9)
     focallength: bool,  // false: stock ADS curve; true: focal-length scaling
+    replayui: bool,     // the replay viewer (bar, cameras, scoreboard); on unless "0"
     adsmult: String,    // empty or "1.0": stock multiplier
     scopemult: String,  // empty or "1.0": stock multiplier
     sidebutton1: String, // the key mouse side button 1 presses; empty: none
@@ -55,6 +56,7 @@ struct SavedClientMods {
     maxfps: String,
     fov: String,
     focallength: bool,
+    replayui: bool,
     adsmult: String,
     scopemult: String,
     sidebuttons: [String; 2],
@@ -67,6 +69,7 @@ fn saved_client_mods(s: &std::collections::HashMap<String, String>) -> SavedClie
         maxfps: s.get("maxfps").cloned().unwrap_or_default(),
         fov: s.get("fov").cloned().unwrap_or_default(),
         focallength: s.get("focallength").map(|v| v == "1").unwrap_or(false),
+        replayui: s.get("replayui").map_or(true, |v| v != "0"),
         adsmult: s.get("adsmult").cloned().unwrap_or_default(),
         scopemult: s.get("scopemult").cloned().unwrap_or_default(),
         sidebuttons: ["sidebutton1", "sidebutton2"].map(|k| s.get(k).map(|v| core::parse_side_key(v)).unwrap_or_default()),
@@ -99,6 +102,7 @@ fn get_state() -> State {
         maxfps: cm.maxfps,
         fov: cm.fov,
         focallength: cm.focallength,
+        replayui: cm.replayui,
         adsmult: cm.adsmult,
         scopemult: cm.scopemult,
         sidebutton1,
@@ -175,6 +179,8 @@ struct PlayArgs {
     fov: String,
     #[serde(default)]
     focallength: bool,
+    #[serde(default = "yes")]
+    replayui: bool,
     #[serde(default)]
     adsmult: String,
     #[serde(default)]
@@ -218,6 +224,7 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
             ("maxfps", args.maxfps.clone()),
             ("fov", args.fov.clone()),
             ("focallength", if args.focallength { "1" } else { "0" }.to_string()),
+            ("replayui", if args.replayui { "1" } else { "0" }.to_string()),
             ("adsmult", args.adsmult.clone()),
             ("scopemult", args.scopemult.clone()),
             ("sidebutton1", core::parse_side_key(&args.sidebutton1)),
@@ -246,7 +253,7 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
         }
         if error.is_none() {
             let playing_app = app.clone();
-            let client = core::client_mods(args.clientmods, &args.maxfps, &args.fov, args.focallength, &args.adsmult, &args.scopemult, [&args.sidebutton1, &args.sidebutton2]);
+            let client = core::client_mods(args.clientmods, &args.maxfps, &args.fov, args.focallength, args.replayui, &args.adsmult, &args.scopemult, [&args.sidebutton1, &args.sidebutton2]);
             let mouse_sens = core::parse_mouse_sens(&args.mousesens);
             let opts = core::PlayOptions { sync: true, width: args.width, height: args.height, windowed: args.windowed, mouse_sens, client, dxvk: args.dxvk, class_buttons: args.classbuttons, run: true };
             let voice_name = args.name.clone();
@@ -503,7 +510,7 @@ fn main() {
         let last = std::sync::Mutex::new(String::new());
         let saved = core::settings();
         let cm = saved_client_mods(&saved);
-        let client = core::client_mods(cm.on, &cm.maxfps, &cm.fov, cm.focallength, &cm.adsmult, &cm.scopemult, [&cm.sidebuttons[0], &cm.sidebuttons[1]]);
+        let client = core::client_mods(cm.on, &cm.maxfps, &cm.fov, cm.focallength, cm.replayui, &cm.adsmult, &cm.scopemult, [&cm.sidebuttons[0], &cm.sidebuttons[1]]);
         let mouse_sens = saved.get("mousesens").and_then(|v| core::parse_mouse_sens(v));
         let opts = core::PlayOptions {
             sync: !args.iter().any(|a| a == "--nosync"),
