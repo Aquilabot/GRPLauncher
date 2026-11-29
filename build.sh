@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the launcher for Windows and Linux, the portable zip, and (when makensis is available) the NSIS installer.
 # Needs: rustup target x86_64-pc-windows-msvc, cargo-xwin (cargo install cargo-xwin), clang, lld, llvm-rc.
-# Optional for GRPLauncher-Setup.exe: makensis (native or MAKENSIS="wine /path/to/makensis.exe").
+# Optional for GRPLauncher-Setup.exe: makensis (native, MAKENSIS="wine /path/to/makensis.exe", or with wine alone NSIS 3.10 is fetched into the cache).
 #   ./build.sh            build Windows (dist/GRPLauncher.exe, dist/GRPLauncher.zip, dist/version.txt, setup) and Linux (dist/GRPLauncher-linux, dist/version-linux.txt, dist/linux/GRPLauncher)
 # Needs the publisher's signing key (tools/sign.sh) to write the version lists.
 #   ./build.sh publish    the same, then upload the artifacts to the server (players' launchers replace themselves on next start)
@@ -26,6 +26,18 @@ tools/sign.sh launcher/version-linux.txt dist/version-linux.txt
 ( cd dist && rm -f GRPLauncher.zip && zip -q GRPLauncher.zip GRPLauncher.exe launcher.ini LEEME.txt LICENSE )
 
 MAKENSIS_CMD="${MAKENSIS:-$(command -v makensis || true)}"
+# No native makensis (Arch has it only in the AUR): NSIS's own Windows build under Wine, fetched once into the cache
+# (official 3.10 zip, checked against its hash) and run in a Wine prefix of its own, so nothing is installed.
+if [ -z "$MAKENSIS_CMD" ] && command -v wine >/dev/null; then
+  nsis_dir="${XDG_CACHE_HOME:-$HOME/.cache}/grplauncher/nsis"
+  if [ ! -f "$nsis_dir/nsis-3.10/makensis.exe" ]; then
+    mkdir -p "$nsis_dir"
+    curl -fsSL "https://sourceforge.net/projects/nsis/files/NSIS%203/3.10/nsis-3.10.zip/download" -o "$nsis_dir/nsis.zip.tmp"
+    echo "fcdce3229717a2a148e7cda0ab5bdb667f39d8fb33ede1da8dabc336bd5ad110  $nsis_dir/nsis.zip.tmp" | sha256sum -c --quiet
+    (cd "$nsis_dir" && unzip -q -o nsis.zip.tmp && rm -f nsis.zip.tmp)
+  fi
+  MAKENSIS_CMD="env WINEDEBUG=-all WINEPREFIX=$nsis_dir/pfx wine $nsis_dir/nsis-3.10/makensis.exe"
+fi
 if [ -n "$MAKENSIS_CMD" ]; then
   wv2_cache="${XDG_CACHE_HOME:-$HOME/.cache}/grplauncher/MicrosoftEdgeWebview2Setup.exe"
   if [ ! -s "$wv2_cache" ]; then
