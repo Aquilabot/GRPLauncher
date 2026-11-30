@@ -14,11 +14,6 @@ only when you use it:
 - **Showing the server's news** (since version 5): when the window opens and when the game closes it downloads
   `notes.json`, a public list of changes. The request carries nothing about you.
 
-- **Voice chat** (only when you press *Join voice*, or the game starts with *Open Mumble when the game starts* on):
-  it asks the account service where the voice server is (`GET /voice`, carries nothing about you) and then hands a
-  `mumble://<nickname>@host:port/channel` link to your own Mumble program, which connects to the voice server with your
-  nickname. The launcher itself sends no voice and no password.
-
 - **Crash reports** (since version 27): when the game has crashed, its own crash reporter leaves a report in the
   game folder (`BloombergReports/Exception_*`, sometimes with a minidump: a snapshot of the game's memory at the
   crash). After you sign in and after the game closes, the launcher sends each new report once to the server
