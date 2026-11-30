@@ -3,7 +3,7 @@
 // events and draws the two diagrams (the terrain of the home view, the view cone of the settings).
 const $ = (id) => document.getElementById(id);
 const tauri = window.__TAURI__;
-const PREVIEW = { version: 0, name: '', gamedir: 'C:\\Users\\tu\\AppData\\Local\\GRP\\Ghost Recon Phantoms', resolution: 'auto', windowed: false, mousesens: '', clientmods: true, maxfps: '', fov: '', focallength: false, replayui: true, adsmult: '', scopemult: '', sidebutton1: '', sidebutton2: '', dxvk: true, classbuttons: true, server: '56.127.0.17', lang: '', remember: true, keptname: '', voiceauto: false };
+const PREVIEW = { version: 0, name: '', gamedir: 'C:\\Users\\tu\\AppData\\Local\\GRP\\Ghost Recon Phantoms', resolution: 'auto', windowed: false, mousesens: '', clientmods: true, maxfps: '', fov: '', focallength: false, replayui: true, adsmult: '', scopemult: '', sidebutton1: '', sidebutton2: '', dxvk: true, classbuttons: true, server: '56.127.0.17', lang: '', remember: true, keptname: '', voiceauto: false, telemetry: true };
 // Outside the launcher (the page opened in a browser, to look at it): the state above and three notes of the real log.
 const PREVIEW_NOTES = { seen: 25, notes: [
   { id: 26, date: '2026-11-23', tag: 'servidor', title: 'Bots más naturales', items: ['Los bots se mueven más como un jugador: corren y esprintan a velocidad de jugador, trepan y caen en vez de cambiar de altura de golpe.', 'Ya no se meten dentro de los muros ni se quedan quietos cuando les disparan.'] },
@@ -77,7 +77,7 @@ const TEXT = {
     'msg.manage.need': 'Escribe tu nickname, tu contraseña actual y la nueva.', 'msg.manage.needkey': 'Escribe tu nickname y tu contraseña actual.',
     'msg.manage.busy': 'Cambiando contraseña...', 'msg.manage.done': 'Contraseña cambiada. Inicia sesión con la nueva.', 'msg.manage.keybusy': 'Creando clave...',
     'reset.code': 'Código', 'reset.new': 'Nueva contraseña', 'reset.again': 'Repite la contraseña', 'reset.go': 'Cambiar contraseña', 'reset.back': 'Volver',
-    'set.voice': 'Chat de voz (Mumble)', 'set.voice.hint': 'La voz va por Mumble, un programa gratuito aparte. Instálalo una vez; después «Unirse a la voz» lo abre ya conectado a nuestro servidor con tu nickname.', 'set.voice.auto': 'Abrir Mumble al iniciar el juego', 'voice.join': 'Unirse a la voz', 'voice.get': 'Descargar Mumble',
+    'set.voice': 'Chat de voz (Mumble)', 'set.voice.hint': 'La voz va por Mumble, un programa gratuito aparte. Instálalo una vez; después «Unirse a la voz» lo abre ya conectado a nuestro servidor con tu nickname.', 'set.voice.auto': 'Abrir Mumble al iniciar el juego', 'set.telemetry': 'Datos de uso anónimos', 'set.telemetry.hint': 'Al cerrar el juego se envían, sin tu nombre, los tiempos de fotograma, cómo llegan las teclas al mantenerlas y tu sistema (Windows o Linux, gráfica, memoria). Sirven para encontrar fallos que nadie reporta. Detalle en PRIVACY.md.', 'voice.join': 'Unirse a la voz', 'voice.get': 'Descargar Mumble',
     'voice.name': 'Escribe tu nickname para unirte a la voz.', 'voice.opened': 'Abriendo Mumble en {host}:{port} (canal {channel}).', 'voice.missing': 'No encuentro Mumble en este equipo. Instálalo con «Descargar Mumble» y vuelve a pulsar «Unirse a la voz».', 'voice.error': 'No se pudo abrir Mumble. Conéctate a mano: servidor {host}, puerto {port}, usuario {name}.',
     'links.label': 'Enlaces', 'links.status': 'Estado del servidor', 'links.source': 'Código fuente', 'links.support': 'Apoyar el servidor',
     'legal': 'Proyecto comunitario, sin afiliación con Ubisoft.', 'version': 'Launcher {v}',
@@ -126,7 +126,7 @@ const TEXT = {
     'msg.manage.need': 'Enter your nickname, current password, and new password.', 'msg.manage.needkey': 'Enter your nickname and current password.',
     'msg.manage.busy': 'Updating password...', 'msg.manage.done': 'Password changed. Sign in with the new one.', 'msg.manage.keybusy': 'Creating key...',
     'reset.code': 'Code', 'reset.new': 'New password', 'reset.again': 'Confirm new password', 'reset.go': 'Change password', 'reset.back': 'Back',
-    'set.voice': 'Voice chat (Mumble)', 'set.voice.hint': 'Voice runs on Mumble, a free separate program. Install it once; after that “Join voice” opens it already connected to our server under your nickname.', 'set.voice.auto': 'Open Mumble when the game starts', 'voice.join': 'Join voice', 'voice.get': 'Download Mumble',
+    'set.voice': 'Voice chat (Mumble)', 'set.voice.hint': 'Voice runs on Mumble, a free separate program. Install it once; after that “Join voice” opens it already connected to our server under your nickname.', 'set.voice.auto': 'Open Mumble when the game starts', 'set.telemetry': 'Anonymous usage data', 'set.telemetry.hint': 'When the game closes, frame times, how held keys reach the game and your system (Windows or Linux, GPU, memory) are sent without your name. They help find bugs nobody reports. Details in PRIVACY.md.', 'voice.join': 'Join voice', 'voice.get': 'Download Mumble',
     'voice.name': 'Enter your nickname to join voice.', 'voice.opened': 'Opening Mumble on {host}:{port} (channel {channel}).', 'voice.missing': 'Mumble is not installed on this computer. Install it with “Download Mumble”, then press “Join voice” again.', 'voice.error': 'Mumble could not be opened. Connect by hand: server {host}, port {port}, username {name}.',
     'links.label': 'Links', 'links.status': 'Server status', 'links.source': 'Source code', 'links.support': 'Support the server',
     'legal': 'Community project, not affiliated with Ubisoft.', 'version': 'Launcher {v}',
@@ -626,6 +626,7 @@ $('voiceGet').addEventListener('click', () => {
   else window.open(PREVIEW_LINKS.mumble, '_blank', 'noopener');
 });
 $('voiceauto').addEventListener('change', () => invoke('set_voice_auto', { on: $('voiceauto').checked }).catch(() => {}));
+$('telemetry').addEventListener('change', () => invoke('set_telemetry', { on: $('telemetry').checked }).catch(() => {}));
 
 // Release notes from the server, newest first. Their text goes in as text, never as HTML. Entries newer than the
 // last one the player saw get a mark; touching the list or pressing Play counts as seen (the marks stay until the
@@ -948,6 +949,7 @@ listen('done', (e) => {
   $('dxvk').disabled = LINUX;
   $('classbuttons').checked = s.classbuttons !== false;
   $('voiceauto').checked = !!s.voiceauto;
+  $('telemetry').checked = s.telemetry !== false;
   $('remember').checked = s.remember !== false;
   keptName = s.keptname || '';
   // The language the player chose; the first time, English for a system in English and Spanish for the rest.

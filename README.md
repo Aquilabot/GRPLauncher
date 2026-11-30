@@ -89,6 +89,14 @@ Tauri 2 application: the window is plain HTML/JS in `ui/`, and the backend logic
   `version.dll`'s sha256, all in URL-safe base64. A report the server stored, or refused for good (`ERR name`, `size`,
   `data`, `empty`), goes into `crash-sent.txt`; anything else (`ERR slow`, network) is tried again on the next pass.
   Off with `crashreports=0` in `settings.txt` or `GRP_NO_CRASH_REPORTS` set. Server side: `QuazalWV/CrashReports2016.cs`.
+- `telemetry.rs`: anonymous usage data (launcher 28). `version.dll` (`telemetry.c`) writes each run of the game to
+  `grp-telemetry/session-<unix>.json` in the game folder, every 30 s. 5 s after the game exits (and 8 s after a
+  sign-in, only for files written before it), on a thread of its own, each one goes to `POST /telemetry` with the
+  session token and is deleted: the DLL's JSON with a `launcher` object added (version, the DLL's hash, OS, DXVK,
+  windowed, resolution, client improvements). `OK` and the answers for good (`ERR off`, `size`, `data`, `empty`)
+  delete it; anything else is tried again on the next pass. Files older than 14 days are deleted unsent. "Datos de
+  uso anónimos" (`telemetry` in `settings.txt`, on unless `0`) or `GRP_NO_TELEMETRY`: off, the DLL gets
+  `Telemetry=0` in `grp-client.ini` and what is left is deleted. Server side: `QuazalWV/Telemetry2016.cs`.
 - `pipe.rs`: the game's launcher protocol on `\\.\pipe\Ghost_Recon_Phantoms`. The game signs in as `<name>.<session token>`.
 - `main.rs`: the Tauri commands for the window, and the headless CLI mode used in tests:
   `GRPLauncher.exe --user N --password P [--create] [--invite C] [--gamedir <folder>] [--nosync]`.

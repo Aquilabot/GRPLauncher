@@ -27,14 +27,29 @@ only when you use it:
   server's operators can find out why it closed. Reports older than 14 days are not sent. `crash-sent.txt` next to
   `settings.txt` lists the ones that went; `crashreports=0` in `settings.txt` turns this off.
 
+- **Anonymous usage data** (since version 28; on by default, *Anonymous usage data* in the settings turns it off):
+  with "Mejoras del cliente" on, `version.dll` measures each run of the game and writes it to
+  `grp-telemetry/session-<time>.json` in the game folder: the time between frames (a histogram, the long ones and
+  the longest), for the keys the game is played with how often each was pressed, released and repeated while held
+  (counts only: not which keys were typed in the chat, in what order or when), and the system: Windows or Wine and its
+  host's version, processor count, memory, the graphics card's name, the screen's size and refresh rate, and the
+  client improvements' settings. After the game closes the launcher sends each file once (`POST /telemetry`) with
+  its version, the first 8 characters of the hash of `version.dll`, the operating system and the DXVK, window and
+  resolution settings, then deletes it. The server checks your session token and keeps the report without your
+  nickname, account number or IP address, under a name made from your account number with a key only the server
+  has, so the reports of one player can be put together but not told whose they are. Turned off, the DLL writes
+  nothing and what was left is deleted unsent (`telemetry=0` in `settings.txt` or the variable `GRP_NO_TELEMETRY`).
+  The game server also keeps a summary of each match the same way: the ping, jitter and loss of each player, when
+  they joined, how long until they deployed, and how they left.
+
 As with any connection, the server sees your IP address; it keeps it in its access log.
 
 What the launcher keeps on your computer: the nickname (never the password), the folder and the resolution you
 chose (client improvements and frame cap included), the number of the last news entry you saw, a log of its own actions, and the game files. On Windows they are next to the program; on Linux in
 `~/.config/GRPLauncher` and `~/.local/share/GRPLauncher`.
 
-It has no telemetry, analytics or advertising, sends nothing but the game's own crash reports (above), and it
-contacts no other system. This program
+It has no analytics or advertising, sends nothing but the game's own crash reports and the anonymous usage data
+(above), and it contacts no other system. This program
 will not transfer any information to other networked systems unless specifically requested by the user or the
 person installing or operating it.
 

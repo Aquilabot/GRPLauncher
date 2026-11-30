@@ -19,6 +19,7 @@
 
 mod core;
 mod crash;
+mod telemetry;
 mod notes;
 mod pipe;
 mod voice;
@@ -50,6 +51,7 @@ struct State {
     remember: bool,     // "Mantener la sesión iniciada" (on unless the player turned it off)
     keptname: String,   // the account this launcher keeps signed in; empty: none
     voiceauto: bool,    // open Mumble when the game starts (off until the player turns it on)
+    telemetry: bool,    // anonymous usage data (telemetry.rs); on unless "0"
 }
 
 struct SavedClientMods {
@@ -115,6 +117,7 @@ fn get_state() -> State {
         remember: s.get("remember").map(|v| v != "0").unwrap_or(true),
         keptname: core::kept_name().unwrap_or_default(),
         voiceauto: s.get("voiceauto").map(|v| v == "1").unwrap_or(false),
+        telemetry: telemetry::on(),
     }
 }
 
@@ -150,6 +153,12 @@ fn open_link(which: String) {
 #[tauri::command(async)]
 fn join_voice(name: String) -> voice::Joined {
     voice::join(&name)
+}
+
+/// "Datos de uso anónimos", kept as soon as it changes; grp-client.ini gets it at the next start of the game.
+#[tauri::command]
+fn set_telemetry(on: bool) {
+    core::save_settings(&[("telemetry", if on { "1" } else { "0" }.to_string())]);
 }
 
 /// "Abrir Mumble al iniciar el juego", kept as soon as it changes.
@@ -554,7 +563,7 @@ fn main() {
     }
     if let Err(e) = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![get_state, set_lang, open_link, get_notes, mark_notes_seen, get_history, sign_out, join_voice, set_voice_auto, play, pick_folder, reset_password, change_password, new_recovery_key])
+        .invoke_handler(tauri::generate_handler![get_state, set_lang, open_link, get_notes, mark_notes_seen, get_history, sign_out, join_voice, set_voice_auto, set_telemetry, play, pick_folder, reset_password, change_password, new_recovery_key])
         .run(tauri::generate_context!())
     {
         let msg = e.to_string();

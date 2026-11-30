@@ -1244,6 +1244,7 @@ pub struct ClientMods {
     pub ads_mult: Option<f32>,   // None: 1.0x; Some(0.1..=3.0)
     pub scope_mult: Option<f32>, // None: 1.0x; Some(0.1..=3.0)
     pub side_keys: [String; 2],  // the key each mouse side button presses, as the DLL names it; empty: none
+    pub telemetry: bool,         // the DLL's usage data (telemetry.rs): Telemetry=1 or 0; set from settings.txt at the start
 }
 
 const CLIENT_DLL: &str = "version.dll";
@@ -1301,6 +1302,7 @@ pub fn client_mods(on: bool, max_fps: &str, fov: &str, focal_length: bool, repla
         ads_mult: parse_mult(ads_mult),
         scope_mult: parse_mult(scope_mult),
         side_keys: side_keys.map(parse_side_key),
+        telemetry: true,
     })
 }
 
@@ -1321,6 +1323,7 @@ fn format_client_ini(m: &ClientMods, old: &str) -> String {
         ("SideButton1", m.side_keys[0].clone()),
         ("SideButton2", m.side_keys[1].clone()),
         ("ReplayUi", if m.replay_ui { "1" } else { "0" }.to_string()),
+        ("Telemetry", if m.telemetry { "1" } else { "0" }.to_string()),
     ];
     merge_client_ini(old, &managed)
 }
@@ -1884,8 +1887,9 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
     if a.len() == 4 && a[3] == "-" {
         a.truncate(3);
     }
-    // the crash reports of earlier runs not sent yet (crash.rs), while the game gets ready
+    // the crash reports and usage data of earlier runs not sent yet (crash.rs, telemetry.rs), while the game gets ready
     crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
+    crate::telemetry::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(8), Some(std::time::SystemTime::now()));
     let class_patches = if o.sync && a.len() >= 4 { fetch_slot_patches_from(a[3], "ui.txt") } else { Vec::new() };
     let profile_patches = if o.sync && a.len() >= 4 { fetch_slot_patches_from(a[3], "ui-profile.txt") } else { Vec::new() };
     let mut all_patches: Vec<SlotPatch> = Vec::with_capacity(class_patches.len() + profile_patches.len());
@@ -1900,7 +1904,8 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
     set_resolution(game_dir, o);
     set_mouse_sensitivity(game_dir, o.mouse_sens);
     let vault_key = if o.sync { a.get(3).copied() } else { None };
-    set_client_mods(vault_key, game_dir, o.client.clone(), progress);
+    let client = o.client.clone().map(|mut m| { m.telemetry = crate::telemetry::on(); m });
+    set_client_mods(vault_key, game_dir, client, progress);
     #[cfg(windows)]
     set_dxvk(vault_key, game_dir, o.dxvk, progress);
     set_class_buttons(game_dir, &class_patches, o.class_buttons);
@@ -1912,6 +1917,7 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
     let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), progress, playing);
     // a report the game wrote as it closed: a few seconds for the crash reporter to finish writing it
     crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
+    crate::telemetry::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5), None);
     r
 }
 
@@ -2372,7 +2378,7 @@ mod tests {
         let new = format_client_ini(&m, old);
         assert_eq!(
             new,
-            "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nMaxFps=144\r\nReplayToggle=F5\r\nReplayUi=0\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\n\r\n[Tail]\r\nx=y\r\n"
+            "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nMaxFps=144\r\nReplayToggle=F5\r\nReplayUi=0\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nTelemetry=1\r\n\r\n[Tail]\r\nx=y\r\n"
         );
         assert_eq!(format_client_ini(&m, &new), new, "a second pass changes nothing");
         // LF-only input comes out CRLF; a file with no [Client] gets one at the end.
@@ -2392,12 +2398,12 @@ mod tests {
         assert_eq!(m.scope_mult, Some(0.75));
         assert_eq!(
             format_client_ini(&m, ""),
-            "[Client]\r\nMaxFps=144\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=100\r\nFocalLengthScaling=1\r\nAdsMultiplier=1.25\r\nScopeMultiplier=0.75\r\nSideButton1=F\r\nSideButton2=Numpad1\r\nReplayUi=1\r\n"
+            "[Client]\r\nMaxFps=144\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=100\r\nFocalLengthScaling=1\r\nAdsMultiplier=1.25\r\nScopeMultiplier=0.75\r\nSideButton1=F\r\nSideButton2=Numpad1\r\nReplayUi=1\r\nTelemetry=1\r\n"
         );
         let def = client_mods(true, "", "", false, true, "", "", ["", "F13\r\nMaxFps=1"]).unwrap();
         assert_eq!(
             format_client_ini(&def, ""),
-            "[Client]\r\nMaxFps=\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nReplayUi=1\r\n"
+            "[Client]\r\nMaxFps=\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nReplayUi=1\r\nTelemetry=1\r\n"
         );
         assert_eq!(client_mods(false, "144", "100", true, true, "1.5", "0.5", ["F", "C"]), None);
         for (given, kept) in [("q", "Q"), ("5", "5"), ("F9", "F9"), ("f12", "F12"), ("F0", ""), ("F13", ""), ("prior", "Prior"), ("Key_Home", "Home"), ("NUMPAD0", "Numpad0"), ("Escape", ""), ("QQ", "")] {
