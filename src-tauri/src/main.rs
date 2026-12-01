@@ -436,6 +436,10 @@ fn main() {
             core::log(&format!("failed: {}", e));
             std::process::exit(1);
         }
+        let code = core::LAST_EXIT.load(std::sync::atomic::Ordering::Relaxed);
+        if code != 0 {
+            std::process::exit(code);
+        }
         return;
     }
     if let Some(name) = arg(&args, "--user") {

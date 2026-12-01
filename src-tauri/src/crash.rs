@@ -40,6 +40,94 @@ fn count_marks(buf: &[u8]) -> usize {
     buf.windows(VRAM_MARK.len()).filter(|w| *w == VRAM_MARK).count()
 }
 
+const EXIT_ANNOUNCED: &[u8] = b"logs its normal exit";
+const EXIT_MARK: &[u8] = b"game exits normally";
+const GAME_LOG_TAIL: u64 = 1 << 20;
+
+pub fn note_exit(game_dir: &Path, started: SystemTime, code: i32) {
+    let now = SystemTime::now();
+    let Some(text) = exit_report(game_dir, started, now, code) else { return };
+    let name = format!("Exception_GRPExit_{}_{}.txt", code, stamp(now));
+    match std::fs::write(game_dir.join(&name), text) {
+        Ok(()) => log(&format!("game closed without its own report (code {}): {} written", code, name)),
+        Err(e) => log(&format!("game closed without its own report (code {}): {} not written: {}", code, name, e)),
+    }
+}
+
+fn contains(buf: &[u8], what: &[u8]) -> bool {
+    buf.windows(what.len()).any(|w| w == what)
+}
+
+fn modified_since(p: &Path, since: SystemTime) -> bool {
+    std::fs::metadata(p).and_then(|m| m.modified()).map(|m| m >= since).unwrap_or(false)
+}
+
+fn report_since(game_dir: &Path, since: SystemTime) -> bool {
+    [(game_dir.join("BloombergReports"), true), (game_dir.to_path_buf(), false)].iter().any(|(dir, bloomberg)| {
+        std::fs::read_dir(dir)
+            .map(|es| es.flatten().any(|e| is_report(&e.file_name().to_string_lossy(), *bloomberg) && modified_since(&e.path(), since)))
+            .unwrap_or(false)
+    })
+}
+
+fn exit_report(game_dir: &Path, started: SystemTime, now: SystemTime, code: i32) -> Option<Vec<u8>> {
+    if report_since(game_dir, started) {
+        return None;
+    }
+    let dll_log = game_dir.join("grp-client.log");
+    let dll_text = if modified_since(&dll_log, started) { std::fs::read(&dll_log).unwrap_or_default() } else { Vec::new() };
+    let announced = contains(&dll_text, EXIT_ANNOUNCED);
+    let clean = announced && contains(&dll_text, EXIT_MARK);
+    if code == 0 && (clean || !announced) {
+        return None;
+    }
+    let ran = now.duration_since(started).map(|d| d.as_secs()).unwrap_or(0);
+    let why = if code != 0 { format!("exit code {}", code) } else { "no normal exit in grp-client.log".to_string() };
+    let mut out = format!("GRP launcher {}: the game closed after {} s without a report of its own ({}).\n", VERSION, ran, why).into_bytes();
+    match game_log(game_dir, started) {
+        Some((file, tail)) => {
+            out.extend_from_slice(format!("Last {} bytes of Logs/{}:\n", tail.len(), file).as_bytes());
+            out.extend_from_slice(&tail);
+        }
+        None => out.extend_from_slice(b"No game log written during this run.\n"),
+    }
+    Some(out)
+}
+
+fn game_log(game_dir: &Path, since: SystemTime) -> Option<(String, Vec<u8>)> {
+    let entries = std::fs::read_dir(game_dir.join("Logs")).ok()?;
+    let newest = entries
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("main_") && n.ends_with(".dlog")
+        })
+        .filter_map(|e| e.metadata().and_then(|m| m.modified()).ok().filter(|m| *m >= since).map(|m| (m, e.path())))
+        .max_by_key(|(m, _)| *m)?
+        .1;
+    let mut f = std::fs::File::open(&newest).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(GAME_LOG_TAIL))).ok()?;
+    let mut buf = Vec::new();
+    f.take(GAME_LOG_TAIL).read_to_end(&mut buf).ok()?;
+    Some((file_name(&newest), buf))
+}
+
+fn stamp(t: SystemTime) -> String {
+    let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{:04}_{:02}_{:02}_{:02}h{:02}m{:02}s_UTC", y, m, d, rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
 fn send_pending(game_dir: &Path, name: &str, token: &str) {
     let sent = read_sent();
     let todo = pending(game_dir, &sent, SystemTime::now());
@@ -254,6 +342,34 @@ mod tests {
         assert_eq!(tail_lines(b"a\nb\nc\n", 2), b"b\nc\n");
         assert_eq!(tail_lines(b"a\nb\nc", 2), b"b\nc");
         assert_eq!(tail_lines(b"a\nb\n", 5), b"a\nb\n");
+    }
+
+    #[test]
+    fn the_stamp_is_the_utc_date_and_time() {
+        assert_eq!(stamp(std::time::UNIX_EPOCH + Duration::from_secs(1796150150)), "2026_12_01_18h35m50s_UTC");
+        assert_eq!(stamp(std::time::UNIX_EPOCH), "1970_01_01_00h00m00s_UTC");
+    }
+
+    #[test]
+    fn a_close_without_a_report_is_written_only_when_it_was_not_a_normal_exit() {
+        let dir = std::env::temp_dir().join(format!("grp-exit-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Logs")).unwrap();
+        let started = SystemTime::now() - Duration::from_secs(5);
+        let now = SystemTime::now();
+        std::fs::write(dir.join("Logs").join("main_[X]_0.part1.dlog"), b"ENTITY BOT-India\n").unwrap();
+        std::fs::write(dir.join("grp-client.log"), b"[ 0 ms] grp-client loaded, logs its normal exit\n[9 ms] game exits normally\n").unwrap();
+        assert!(exit_report(&dir, started, now, 0).is_none());
+        let r = exit_report(&dir, started, now, 3).expect("a nonzero code is told");
+        assert!(contains(&r, b"exit code 3") && contains(&r, b"ENTITY BOT-India"));
+        std::fs::write(dir.join("grp-client.log"), b"[ 0 ms] grp-client loaded, logs its normal exit\n").unwrap();
+        let r = exit_report(&dir, started, now, 0).expect("a game that never logged its exit is told");
+        assert!(contains(&r, b"no normal exit"));
+        std::fs::write(dir.join("grp-client.log"), b"[ 0 ms] grp-client loaded\n").unwrap();
+        assert!(exit_report(&dir, started, now, 0).is_none(), "an older DLL never writes the exit line");
+        std::fs::write(dir.join("Exception_0x1_2026_12_01.txt"), b"x").unwrap();
+        assert!(exit_report(&dir, started, now, 3).is_none(), "the game's own report goes as before");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

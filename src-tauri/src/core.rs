@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 33;
+pub const VERSION: u32 = 34;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -1789,10 +1789,13 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
         }
         other => other,
     };
+    crate::crash::note_exit(game_dir, started, LAST_EXIT.load(std::sync::atomic::Ordering::Relaxed));
     crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
     crate::telemetry::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5), None);
     r
 }
+
+pub static LAST_EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 #[cfg(windows)]
 const DX_DLLS: [&str; 2] = ["d3dx9_43.dll", "xinput1_3.dll"];
@@ -2034,6 +2037,7 @@ pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn 
     playing();
     let code = child.wait().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
     log(&format!("game exited, code {}", code));
+    LAST_EXIT.store(code, std::sync::atomic::Ordering::Relaxed);
     if let Some(t) = tunnel {
         t.stop();
     }
@@ -2116,6 +2120,7 @@ pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn 
         code
     });
     log(&format!("umu-run exited, code {}", code));
+    LAST_EXIT.store(code, std::sync::atomic::Ordering::Relaxed);
     log(&format!("d3d9 in the prefix: {}", prefix_d3d9(&prefix)));
     Ok(())
 }
