@@ -1900,6 +1900,27 @@ fn start_tunnel(account: &str) -> Option<grp_tunnel::client::ClientRelay> {
     }
 }
 
+fn wine_dll_overrides(dxvk: bool) -> &'static str {
+    if dxvk { "version=n,b;d3d9=n,b" } else { "version=n,b" }
+}
+
+#[cfg(windows)]
+fn wine_version() -> Option<String> {
+    use std::ffi::{c_char, CStr};
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    type WineGetVersion = unsafe extern "C" fn() -> *const c_char;
+    unsafe {
+        let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+        if ntdll.is_null() {
+            return None;
+        }
+        let f = GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast())?;
+        let get: WineGetVersion = std::mem::transmute(f);
+        let v = get();
+        Some(if v.is_null() { "?".to_string() } else { CStr::from_ptr(v).to_string_lossy().into_owned() })
+    }
+}
+
 #[cfg(windows)]
 pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
     ensure_directx(game_dir, progress)?;
@@ -1927,6 +1948,11 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
         .arg(format!("/language={}", c.language));
     if !hist_user.is_empty() && !hist_token.is_empty() {
         cmd.env("GRP_HISTORY_URL", base_url()).env("GRP_HISTORY_USER", hist_user).env("GRP_HISTORY_TOKEN", hist_token);
+    }
+    if let Some(wine) = wine_version() {
+        let overrides = wine_dll_overrides(dxvk);
+        log(&format!("running under Wine {}: the game gets WINEDLLOVERRIDES={}", wine, overrides));
+        cmd.env("WINEDLLOVERRIDES", overrides);
     }
     let _port_hold = if std::env::var_os("GRP_KEEP_3074").is_some() { None } else {
         match std::net::UdpSocket::bind(("0.0.0.0", 3074)) {
@@ -1999,7 +2025,7 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
     cmd.env("WINEPREFIX", &prefix)
         .env("GAMEID", "umu-default")
         .env("PROTONPATH", &c.proton)
-        .env("WINEDLLOVERRIDES", "version=n,b")
+        .env("WINEDLLOVERRIDES", wine_dll_overrides(false))
         .arg(&helper)
         .arg("--session")
         .arg(session)
@@ -2051,6 +2077,12 @@ fn fullscreen_on_hyprland(running: &std::sync::atomic::AtomicBool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn under_wine_the_game_loads_our_version_dll_and_dxvk_from_its_folder() {
+        assert_eq!(wine_dll_overrides(false), "version=n,b");
+        assert_eq!(wine_dll_overrides(true), "version=n,b;d3d9=n,b");
+    }
 
     fn slot_fixture(name: &str) -> (PathBuf, SlotPatch) {
         let dir = std::env::temp_dir().join(format!("grp-slot-{}-{}", name, std::process::id()));
