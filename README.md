@@ -69,7 +69,7 @@ GRPLauncher is the program players use to play *Ghost Recon Phantoms* (a game wh
 It does not modify the game's executable on disk and it is not a cheat, crack, or trainer. The game files are not part of this repository or of the program; they come from the server the player connects to.
 
 - **Downloads:** [GitHub Releases](https://github.com/Aquilabot/GRPLauncher/releases)
-- **Repositories:** primary at <https://git.limacashout.pro/aquilabot/GRPLauncher>, mirrored at <https://github.com/Aquilabot/GRPLauncher> where the automated release builds run.
+- **Repositories:** primary at <https://git.limacashout.pro/aquilabot/GRPLauncher>, mirrored at <https://github.com/Aquilabot/GRPLauncher> where the automated release builds run. Push to the primary only: the Forgejo push mirror carries every commit to GitHub (workflow changes included), and the server's watcher (`grp-watch.py`, `mirror_check`) tells Discord when GitHub stays behind; the GRP repo's `docs/lobby.md` has the details.
 
 ---
 
