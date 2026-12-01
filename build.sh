@@ -5,6 +5,7 @@
 #   ./build.sh            build Windows (dist/GRPLauncher.exe, dist/GRPLauncher.zip, dist/version.txt, setup) and Linux (dist/GRPLauncher-linux, dist/version-linux.txt, dist/linux/GRPLauncher)
 # Needs the publisher's signing key (tools/sign.sh) to write the version lists.
 #   ./build.sh publish    the same, then upload the artifacts to the server (players' launchers replace themselves on next start)
+#                         and, from a clean commit, tag it X.Y.Z and push the tag, which makes the GitHub release (Windows + Linux)
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ -f ../research/tools/comments.py ]; then python3 ../research/tools/comments.py check . > /dev/null || { python3 ../research/tools/comments.py check .; exit 1; }; fi
@@ -68,4 +69,16 @@ if [ "${1:-}" = publish ]; then
   rsync -a "${files[@]}" "${GRP_HOST:-grp-server}:grp/launcher/"
   rsync -a dist/version.txt dist/version.txt.sig dist/version-linux.txt dist/version-linux.txt.sig "${GRP_HOST:-grp-server}:grp/launcher/"
   echo "published launcher $version (Windows + Linux)"
+  if git rev-parse -q --verify "refs/tags/$semver" > /dev/null; then
+    echo "tag $semver already exists; GitHub release left as it is"
+  elif ! git diff --quiet HEAD -- || [ "$(git show HEAD:src-tauri/Cargo.toml | grep -oP '^version = "\K[^"]+')" != "$semver" ]; then
+    echo "note: not tagged: commit the release first, then: git tag -a $semver -m 'Launcher $version ($semver)' && git push origin $semver"
+  else
+    git tag -a "$semver" -m "Launcher $version ($semver)"
+    git push origin "refs/tags/$semver"
+    if git remote get-url github > /dev/null 2>&1; then
+      git push github "refs/tags/$semver"
+    fi
+    echo "tagged $semver: the GitHub release workflow builds and publishes it"
+  fi
 fi
