@@ -12,7 +12,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: Test
         working-directory: src-tauri
@@ -58,7 +58,7 @@ jobs:
             -DOUT_FILE=dist/GRPLauncher-Setup.exe \
             installer/grplauncher.nsi
           rm -f dist/MicrosoftEdgeWebview2Setup.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         id: unsigned
         with:
           name: GRPLauncher-unsigned
@@ -80,7 +80,7 @@ jobs:
   linux:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: Install system libraries
         run: |
@@ -99,7 +99,7 @@ jobs:
           cp src-tauri/target/release/GRPLauncher launcher.ini LICENSE dist/GRPLauncher-linux-x86_64/
           tar -C dist -czf dist/GRPLauncher-linux-x86_64.tar.gz GRPLauncher-linux-x86_64
           rm -r dist/GRPLauncher-linux-x86_64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: GRPLauncher-linux
           path: dist/
@@ -111,14 +111,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: GRPLauncher-unsigned
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: GRPLauncher-linux
           path: dist
