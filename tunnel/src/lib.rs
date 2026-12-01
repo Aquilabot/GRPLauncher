@@ -1,5 +1,6 @@
 pub mod client;
 pub mod frame;
+pub mod noise;
 pub mod replay;
 pub mod server;
 mod session;

@@ -408,3 +408,62 @@ fn an_authenticating_suite_carries_and_follows_its_player() {
     assert_eq!(&plain[2 + 6..], b"moved");
     assert_eq!(lobby.received.load(Ordering::Relaxed), before + 1);
 }
+
+#[test]
+fn noise_nk_encrypts_authenticates_and_roams() {
+    use crate::noise::{generate_keypair, NoiseNkClient, NoiseNkServer};
+
+    let lobby = Echo::start();
+    let (sec, pubk) = generate_keypair();
+    let (_, wrong_pub) = generate_keypair();
+
+    let mut cfg = server(vec![lobby.port]);
+    cfg.suite = Arc::new(NoiseNkServer::new(sec).with_verifier(Arc::new(|p| {
+        let s = std::str::from_utf8(p).map_err(|_| "bad utf8".to_string())?;
+        let (name, tok) = s.split_once('.').ok_or_else(|| "missing token".to_string())?;
+        if tok == "tok123" {
+            Ok(Some(name.to_string()))
+        } else {
+            Err("bad token".into())
+        }
+    })));
+    let relay = ServerRelay::start(cfg).unwrap();
+    let w = relay.whois_addr().unwrap();
+
+    let mut cc = client(&relay, &[lobby.port]);
+    cc.suite = Arc::new(NoiseNkClient::new(pubk, b"alice.tok123".to_vec()));
+    let c = ClientRelay::start(cc).unwrap();
+    let seen = Game::new().ask(c.local_port(lobby.port).unwrap(), &pattern(MAX_INNER, 9));
+    assert!(whois(w, &format!("WHOIS {}", seen.ip())).contains(" alice "));
+
+    let mut wrong_key = client(&relay, &[lobby.port]);
+    wrong_key.suite = Arc::new(NoiseNkClient::new(wrong_pub, b"alice.tok123".to_vec()));
+    assert_eq!(ClientRelay::start(wrong_key).err().unwrap().kind(), std::io::ErrorKind::ConnectionRefused);
+
+    let mut plain = client(&relay, &[lobby.port]);
+    plain.suite = Arc::new(crate::suite::NullSuite);
+    assert_eq!(ClientRelay::start(plain).err().unwrap().kind(), std::io::ErrorKind::ConnectionRefused);
+
+    let a = UdpSocket::bind("127.0.0.1:0").unwrap();
+    a.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let nk_client = NoiseNkClient::new(pubk, b"bob.tok123".to_vec());
+    let s = raw_session(&a, relay.local_addr(), &nk_client, vec![(lobby.port, 1)]);
+    let b = UdpSocket::bind("127.0.0.1:0").unwrap();
+    b.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut forged_aad = s.seal_data(lobby.port, b"forged-aad");
+    forged_aad[6] ^= 0x01;
+    b.send_to(&forged_aad, relay.local_addr()).unwrap();
+    let mut forged_tag = s.seal_data(lobby.port, b"forged-tag");
+    let last = forged_tag.len() - 1;
+    forged_tag[last] ^= 0xFF;
+    b.send_to(&forged_tag, relay.local_addr()).unwrap();
+    wait_for("tampered frames dropped", || relay.stats().dropped >= 2);
+
+    b.send_to(&s.seal_data(lobby.port, b"roamed"), relay.local_addr()).unwrap();
+    let mut buf = [0u8; 2048];
+    let (n, _) = b.recv_from(&mut buf).expect("roamed reply");
+    let (h, _) = Header::parse(&buf[..n]).unwrap();
+    assert_eq!(h.kind, Kind::Data);
+    let opened = s.open(&h, &buf[..n]).expect("valid noise frame");
+    assert_eq!(&opened[2 + 6..], b"roamed");
+}

@@ -5,8 +5,11 @@ edition = "2021"
 description = "UDP tunnel between the GRP launcher and the server: the game talks to 127.0.0.1, the tunnel carries it"
 license = "MPL-2.0"
 
-# Standard library only: the launcher builds it for Windows (cargo xwin) and the server for Linux.
 [dependencies]
+blake2 = "0.10"
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
 
 [[bin]]
 name = "grp-tunnel-server"

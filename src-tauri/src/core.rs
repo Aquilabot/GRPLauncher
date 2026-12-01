@@ -36,6 +36,7 @@ pub struct Config {
     pub tunnel: bool,
     pub tunnel_port: u16,
     pub tunnel_ports: String,
+    pub tunnel_key: String,
 }
 
 pub fn read_pairs(file: &Path) -> HashMap<String, String> {
@@ -76,6 +77,7 @@ pub fn config() -> &'static Config {
             tunnel: get("tunnel", "0") == "1",
             tunnel_port: get("tunnelport", "21035").parse().unwrap_or(21035),
             tunnel_ports: get("tunnelports", "21030-21034"),
+            tunnel_key: get("tunnelkey", ""),
         }
     })
 }
@@ -1885,7 +1887,7 @@ fn run_elevated(exe: &Path, args: &str) -> Result<u32, u32> {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn start_tunnel(account: &str) -> Option<grp_tunnel::client::ClientRelay> {
+fn start_tunnel(account: &str, session: &str) -> Option<grp_tunnel::client::ClientRelay> {
     let c = config();
     if !c.tunnel {
         return None;
@@ -1903,6 +1905,17 @@ fn start_tunnel(account: &str) -> Option<grp_tunnel::client::ClientRelay> {
         return None;
     };
     let mut cfg = grp_tunnel::client::ClientConfig::new(server, &ports);
+    if !c.tunnel_key.is_empty() {
+        match grp_tunnel::noise::parse_key_hex(&c.tunnel_key) {
+            Ok(pk) => {
+                cfg.suite = std::sync::Arc::new(grp_tunnel::noise::NoiseNkClient::new(pk, session.as_bytes().to_vec()));
+            }
+            Err(e) => {
+                log(&format!("tunnel off: bad tunnelkey ({})", e));
+                return None;
+            }
+        }
+    }
     cfg.label = account.to_string();
     cfg.log = std::sync::Arc::new(|s: &str| log(s));
     match grp_tunnel::client::ClientRelay::start(cfg) {
@@ -1983,7 +1996,7 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
     progress(tr("Iniciando el juego...", "Launching the game..."), -1.0);
     let c = config();
     let (hist_user, hist_token) = session.split_once('.').unwrap_or((session, ""));
-    let tunnel = start_tunnel(hist_user);
+    let tunnel = start_tunnel(hist_user, session);
     let (sandbox, lobby_port) = match &tunnel {
         Some(t) => ("127.0.0.1".to_string(), t.local_port(c.port).unwrap_or(c.port)),
         None => (c.server.clone(), c.port),
