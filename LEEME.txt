@@ -47,12 +47,12 @@ AJUSTES (pestaña "Ajustes", arriba)
 - Sensibilidad del ratón: escribe un valor exacto (sin saltos de 0,05 del deslizador del juego) o pulsa
   "Calcular" para convertir desde cm por giro (360°) + DPI o desde otro juego (The Finals, CS2/Apex,
   Valorant, Overwatch 2/CoD, Fortnite o Rainbow Six Siege). Déjalo vacío para usar el ajuste del juego.
-- Mejoras del cliente (activadas por defecto): el launcher pone un archivo nuestro, version.dll, en la
-  carpeta del juego. Con él, Opciones > Vídeo del juego ofrece resoluciones mayores a 1920 x 1200, el juego pasa de
-  60 FPS, se elimina el límite de giro rápido del ratón por fotograma y puedes ajustar el campo de visión
-  (FOV, de 70° a 110°), el escalado de sensibilidad por distancia focal y los multiplicadores al apuntar
-  (con mira ADS y con telescópica). El límite de FPS se elige ahí mismo: "Automático" usa la frecuencia de tu monitor
-  (hasta 240). Si las desactivas, el launcher borra ese archivo y el juego queda original.
+- Mejoras del cliente: el launcher pone un archivo nuestro, version.dll, en la carpeta del juego. Con él,
+  Opciones > Vídeo del juego ofrece resoluciones mayores a 1920 x 1200, el juego pasa de 60 FPS, se elimina el
+  límite de giro rápido del ratón por fotograma y puedes ajustar el campo de visión (FOV, de 70° a 110°), el
+  escalado de sensibilidad por distancia focal, los multiplicadores al apuntar (con mira ADS y con telescópica),
+  los botones laterales del ratón y el visor de repeticiones. El límite de FPS se elige ahí mismo: "Automático"
+  usa la frecuencia de tu monitor (hasta 240).
 - Vulkan (DXVK) (activado por defecto): el juego dibuja con Vulkan a través de DXVK, como en Linux. El
   launcher pone d3d9.dll de DXVK en la carpeta del juego (con su licencia, DXVK-LICENSE.txt) solo si tu
   tarjeta gráfica soporta Vulkan 1.3; si no, el juego usa DirectX 9 como siempre. Si el juego falla al abrir

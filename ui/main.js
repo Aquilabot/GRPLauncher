@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const tauri = window.__TAURI__;
-const PREVIEW = { version: 0, name: '', gamedir: 'C:\\Users\\tu\\AppData\\Local\\GRP\\Ghost Recon Phantoms', resolution: 'auto', windowed: false, mousesens: '', clientmods: true, maxfps: '', fov: '', focallength: false, replayui: true, adsmult: '', scopemult: '', sidebutton1: '', sidebutton2: '', dxvk: true, classbuttons: true, server: '56.127.0.17', lang: '', remember: true, keptname: '', telemetry: true };
+const PREVIEW = { version: 0, name: '', gamedir: 'C:\\Users\\tu\\AppData\\Local\\GRP\\Ghost Recon Phantoms', resolution: 'auto', windowed: false, mousesens: '', maxfps: '', fov: '', focallength: false, replayui: true, adsmult: '', scopemult: '', sidebutton1: '', sidebutton2: '', dxvk: true, classbuttons: true, server: '56.127.0.17', lang: '', remember: true, keptname: '', telemetry: true };
 const PREVIEW_NOTES = { seen: 25, notes: [
   { id: 26, date: '2026-11-23', tag: 'servidor', title: 'Bots más naturales', items: ['Los bots se mueven más como un jugador: corren y esprintan a velocidad de jugador, trepan y caen en vez de cambiar de altura de golpe.', 'Ya no se meten dentro de los muros ni se quedan quietos cuando les disparan.'] },
   { id: 25, date: '2026-11-23', tag: 'juego', title: 'Cajas sorpresa y control del ratón', items: ['Ya funcionan las cajas sorpresa (Mystery Boxes) en la tienda.', 'Campo de visión configurable de 70° a 110° y multiplicadores propios para apuntar.'] },
@@ -54,7 +54,7 @@ const TEXT = {
     'set.sens.hint': 'Valor interno exacto, sin los saltos de 0,05 del menú. Déjalo vacío para usar el ajuste del juego.',
     'calc.from': 'Convertir desde', 'calc.cm360': 'cm por giro (360°)', 'calc.dpi': 'DPI del ratón', 'calc.apply': 'Aplicar', 'calc.in': 'Sensibilidad en {game}',
     'calc.empty': 'Escribe un valor para calcular.', 'calc.now': 'Actual: {cm} cm / 360° a {dpi} DPI', 'calc.result': 'En GRP: {v}',
-    'set.mods': 'Mejoras del cliente', 'set.mods.on': 'Activadas', 'set.mods.hint': 'Desbloquea resoluciones mayores a 1920 × 1200, más de 60 FPS, giro de ratón sin tope y los ajustes de abajo. Si lo desactivas, el juego queda original.',
+    'set.mods': 'Mejoras del cliente', 'set.mods.hint': 'Desbloquea resoluciones mayores a 1920 × 1200, más de 60 FPS, giro de ratón sin tope y los ajustes de abajo.',
     'set.fov': 'Campo de visión (FOV)', 'set.fov.hint': 'Horizontal al caminar o correr (en 16:9). Las miras mantienen su zoom.', 'set.fov.stock': 'Original 79°',
     'cone.title': 'Campo de visión de {deg}° comparado con el original de 79°',
     'set.maxfps': 'Límite de FPS', 'fps.auto': 'Automático (Hz del monitor)', 'fps.none': 'Sin límite',
@@ -102,7 +102,7 @@ const TEXT = {
     'set.sens.hint': 'Exact internal value, bypassing the 0.05 in-game slider steps. Leave blank to keep your in-game setting.',
     'calc.from': 'Convert from', 'calc.cm360': 'cm / 360°', 'calc.dpi': 'Mouse DPI', 'calc.apply': 'Apply', 'calc.in': 'Sensitivity in {game}',
     'calc.empty': 'Enter a value to convert.', 'calc.now': 'Current: {cm} cm / 360° at {dpi} DPI', 'calc.result': 'In GRP: {v}',
-    'set.mods': 'Client improvements', 'set.mods.on': 'Enabled', 'set.mods.hint': 'Unlocks resolutions above 1920 × 1200, >60 FPS, uncapped mouse turn speed, and the options below. Turn off for the stock game.',
+    'set.mods': 'Client improvements', 'set.mods.hint': 'Unlocks resolutions above 1920 × 1200, >60 FPS, uncapped mouse turn speed, and the options below.',
     'set.fov': 'Field of view (FOV)', 'set.fov.hint': 'Horizontal hipfire FOV (at 16:9). Sights and scopes keep their zoom.', 'set.fov.stock': 'Default 79°',
     'cone.title': '{deg}° field of view compared to default 79°',
     'set.maxfps': 'FPS limit', 'fps.auto': 'Auto (monitor refresh rate)', 'fps.none': 'Uncapped',
@@ -380,14 +380,6 @@ function drawCone() {
 $('fov').addEventListener('input', () => { fovOdd = ''; drawCone(); });
 fresh.push(drawCone);
 
-const CLIENTMOD_CONTROLS = ['maxfps', 'fov', 'focallength', 'adsmult', 'scopemult', 'sidebutton1', 'sidebutton2', 'replayui'];
-function syncClientMods(busy = false) {
-  const off = busy || !$('clientmods').checked;
-  for (const id of CLIENTMOD_CONTROLS) $(id).disabled = off;
-  drawCone();
-}
-$('clientmods').addEventListener('change', () => syncClientMods(false));
-
 const LINUX = /Linux/.test(navigator.userAgent);
 function showDxvk(on) {
   $('dxvk').checked = LINUX || on;
@@ -407,9 +399,9 @@ function setStatus(text, fraction, kind) {
 function setBusy(busy) {
   if (busy) $('app').dataset.busy = ''; else delete $('app').dataset.busy;
   $('play').disabled = busy;
-  for (const id of ['name', 'password', 'remember', 'signOut', 'forgot', 'account', 'invite', 'create', 'modeLogin', 'gamedir', 'browse', 'resolution', 'windowed', 'mousesens', 'sensToggle', 'sensFrom', 'sensInput', 'sensDpi', 'clientmods', 'classbuttons']) $(id).disabled = busy;
+  for (const id of ['name', 'password', 'remember', 'signOut', 'forgot', 'account', 'invite', 'create', 'modeLogin', 'gamedir', 'browse', 'resolution', 'windowed', 'mousesens', 'sensToggle', 'sensFrom', 'sensInput', 'sensDpi', 'classbuttons', 'maxfps', 'fov', 'focallength', 'adsmult', 'scopemult', 'sidebutton1', 'sidebutton2', 'replayui']) $(id).disabled = busy;
   $('sensApply').disabled = busy || sensComputed === null;
-  syncClientMods(busy);
+  drawCone();
   $('dxvk').disabled = busy || LINUX;
 }
 
@@ -573,7 +565,7 @@ $('form').addEventListener('submit', async (ev) => {
   const [w, h] = res === 'auto' ? [screenW, screenH] : res.split('x').map(Number);
   setBusy(true);
   setStatus(t('msg.connecting'));
-  await invoke('play', { args: { name, password, remember: $('remember').checked, create: creating, invite: creating && invite ? invite : null, gamedir: $('gamedir').value.trim(), resolution: res, width: w, height: h, windowed: $('windowed').checked, mousesens: $('mousesens').value.trim(), clientmods: $('clientmods').checked, maxfps: $('maxfps').value, fov: fovValue(), focallength: $('focallength').checked, replayui: $('replayui').checked, adsmult: $('adsmult').value.trim(), scopemult: $('scopemult').value.trim(), sidebutton1: $('sidebutton1').value, sidebutton2: $('sidebutton2').value, dxvk: $('dxvk').checked, classbuttons: $('classbuttons').checked } });
+  await invoke('play', { args: { name, password, remember: $('remember').checked, create: creating, invite: creating && invite ? invite : null, gamedir: $('gamedir').value.trim(), resolution: res, width: w, height: h, windowed: $('windowed').checked, mousesens: $('mousesens').value.trim(), maxfps: $('maxfps').value, fov: fovValue(), focallength: $('focallength').checked, replayui: $('replayui').checked, adsmult: $('adsmult').value.trim(), scopemult: $('scopemult').value.trim(), sidebutton1: $('sidebutton1').value, sidebutton2: $('sidebutton2').value, dxvk: $('dxvk').checked, classbuttons: $('classbuttons').checked } });
 });
 
 const PREVIEW_LINKS = { status: 'https://grp.limacashout.pro/status/', source: 'https://github.com/Aquilabot/GRPLauncher', support: 'https://ko-fi.com/aquilabot' };
@@ -891,9 +883,7 @@ listen('done', (e) => {
   $('scopemult').value = s.scopemult || '';
   fillSideKey('sidebutton1', s.sidebutton1);
   fillSideKey('sidebutton2', s.sidebutton2);
-  $('clientmods').checked = s.clientmods;
   setFov(s.fov);
-  syncClientMods(false);
   showDxvk(s.dxvk);
   $('dxvk').disabled = LINUX;
   $('classbuttons').checked = s.classbuttons !== false;

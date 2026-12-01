@@ -261,9 +261,6 @@ input[type=checkbox]:disabled { border-style: dashed; opacity: .6; }
 #sensPreview { color: var(--ink-2); font-size: 14px; }
 #sensPreview.ready { color: var(--signal); }
 
-.mods-head { flex-direction: row; align-items: flex-start; gap: 18px; }
-.mods-head .check { flex: none; }
-.mods-head .hint { margin-top: 8px; }
 .fov-row { display: flex; align-items: center; gap: 12px; height: 36px; }
 #fovOut { flex: none; width: 104px; text-align: right; color: var(--ink); font: 600 17px/1 var(--caps); letter-spacing: .06em; }
 input[type=range] { appearance: none; -webkit-appearance: none; flex: 1; min-width: 0; height: 36px; margin: 0; background: none; cursor: pointer; }

@@ -96,7 +96,7 @@ fn launcher_part(game_dir: &Path) -> serde_json::Value {
         "dxvk": s.get("dxvk").map_or(true, |v| v != "0"),
         "windowed": s.get("windowed").map(|v| v == "1").unwrap_or(false),
         "resolution": s.get("resolution").cloned().unwrap_or_else(|| "auto".into()),
-        "clientmods": s.get("clientmods").map_or(true, |v| v != "0"),
+        "clientmods": crate::core::client_mods_on(),
     })
 }
 

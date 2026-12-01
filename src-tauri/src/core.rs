@@ -1177,6 +1177,10 @@ pub fn parse_side_key(s: &str) -> String {
     NAMED.iter().find(|n| n.eq_ignore_ascii_case(s)).map(|n| n.to_string()).unwrap_or_default()
 }
 
+pub fn client_mods_on() -> bool {
+    std::env::var_os("GRP_NO_CLIENT_MODS").is_none()
+}
+
 pub fn client_mods(on: bool, max_fps: &str, fov: &str, focal_length: bool, replay_ui: bool, ads_mult: &str, scope_mult: &str, side_keys: [&str; 2]) -> Option<ClientMods> {
     on.then(|| ClientMods {
         max_fps: max_fps.trim().parse().ok(),
@@ -1302,6 +1306,7 @@ fn fetch_weapon_stats_at(key: Option<&[u8; 32]>, root: &str, file: &Path) -> Res
 fn set_client_mods(vault_key: Option<&str>, game_dir: &Path, mods: Option<ClientMods>, progress: &dyn Fn(&str, f64)) {
     let (dll, ini) = (game_dir.join(CLIENT_DLL), game_dir.join(CLIENT_INI));
     let Some(m) = mods else {
+        log("client improvements off (GRP_NO_CLIENT_MODS)");
         remove_files("client improvements off", &[dll.clone(), ini, PathBuf::from(format!("{}.part", dll.display())), game_dir.join(WEAPON_STATS)]);
         return;
     };
@@ -2293,6 +2298,15 @@ mod tests {
             "[Client]\r\nMaxFps=\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nReplayUi=1\r\nTelemetry=1\r\n"
         );
         assert_eq!(client_mods(false, "144", "100", true, true, "1.5", "0.5", ["F", "C"]), None);
+        let prev = std::env::var_os("GRP_NO_CLIENT_MODS");
+        std::env::remove_var("GRP_NO_CLIENT_MODS");
+        assert!(client_mods_on());
+        std::env::set_var("GRP_NO_CLIENT_MODS", "1");
+        assert!(!client_mods_on());
+        match prev {
+            Some(v) => std::env::set_var("GRP_NO_CLIENT_MODS", v),
+            None => std::env::remove_var("GRP_NO_CLIENT_MODS"),
+        }
         for (given, kept) in [("q", "Q"), ("5", "5"), ("F9", "F9"), ("f12", "F12"), ("F0", ""), ("F13", ""), ("prior", "Prior"), ("Key_Home", "Home"), ("NUMPAD0", "Numpad0"), ("Escape", ""), ("QQ", "")] {
             assert_eq!(parse_side_key(given), kept, "{}", given);
         }

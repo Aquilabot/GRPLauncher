@@ -8,8 +8,8 @@ only when you use it:
   itself is never sent or stored), the launcher's version number and, only when an invitation code is entered, that
   code. The server answers with a session token valid for 12 hours, which the launcher hands to the game.
 - **Keeping itself and the game up to date**: it downloads `version.txt` and, when there is a newer launcher, the
-  new program; it downloads the list of game files and the files that are missing or different, and, with
-  "Mejoras del cliente" on (since version 7), the hash of the improvements file and the file when it changed.
+  new program; it downloads the list of game files and the files that are missing or different, and
+  the hash of the improvements file (`version.dll`) and the file when it changed.
   Those requests carry nothing but the file names and the access key the server returned at sign-in.
 - **Showing the server's news** (since version 5): when the window opens and when the game closes it downloads
   `notes.json`, a public list of changes. The request carries nothing about you.
@@ -23,7 +23,7 @@ only when you use it:
   `settings.txt` lists the ones that went; `crashreports=0` in `settings.txt` turns this off.
 
 - **Anonymous usage data** (since version 28; on by default, *Anonymous usage data* in the settings turns it off):
-  with "Mejoras del cliente" on, `version.dll` measures each run of the game and writes it to
+  `version.dll` measures each run of the game and writes it to
   `grp-telemetry/session-<time>.json` in the game folder: the time between frames (a histogram, the long ones and
   the longest), for the keys the game is played with how often each was pressed, released and repeated while held
   (counts only: not which keys were typed in the chat, in what order or when), and the system: Windows or Wine and its

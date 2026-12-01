@@ -17,7 +17,6 @@ struct State {
     resolution: String,
     windowed: bool,
     mousesens: String,
-    clientmods: bool,
     maxfps: String,
     fov: String,
     focallength: bool,
@@ -36,7 +35,6 @@ struct State {
 }
 
 struct SavedClientMods {
-    on: bool,
     maxfps: String,
     fov: String,
     focallength: bool,
@@ -48,7 +46,6 @@ struct SavedClientMods {
 
 fn saved_client_mods(s: &std::collections::HashMap<String, String>) -> SavedClientMods {
     SavedClientMods {
-        on: s.get("clientmods").map_or(true, |v| v != "0"),
         maxfps: s.get("maxfps").cloned().unwrap_or_default(),
         fov: s.get("fov").cloned().unwrap_or_default(),
         focallength: s.get("focallength").map(|v| v == "1").unwrap_or(false),
@@ -79,7 +76,6 @@ fn get_state() -> State {
         resolution: s.get("resolution").cloned().unwrap_or_else(|| "auto".into()),
         windowed: s.get("windowed").map(|v| v == "1").unwrap_or(false),
         mousesens: s.get("mousesens").cloned().unwrap_or_default(),
-        clientmods: cm.on,
         maxfps: cm.maxfps,
         fov: cm.fov,
         focallength: cm.focallength,
@@ -143,7 +139,6 @@ struct PlayArgs {
     windowed: bool,
     #[serde(default)]
     mousesens: String,
-    clientmods: bool,
     maxfps: String,
     #[serde(default)]
     fov: String,
@@ -189,7 +184,6 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
             ("resolution", args.resolution.clone()),
             ("windowed", if args.windowed { "1" } else { "0" }.to_string()),
             ("mousesens", args.mousesens.clone()),
-            ("clientmods", if args.clientmods { "1" } else { "0" }.to_string()),
             ("maxfps", args.maxfps.clone()),
             ("fov", args.fov.clone()),
             ("focallength", if args.focallength { "1" } else { "0" }.to_string()),
@@ -222,7 +216,7 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
         }
         if error.is_none() {
             let playing_app = app.clone();
-            let client = core::client_mods(args.clientmods, &args.maxfps, &args.fov, args.focallength, args.replayui, &args.adsmult, &args.scopemult, [&args.sidebutton1, &args.sidebutton2]);
+            let client = core::client_mods(core::client_mods_on(), &args.maxfps, &args.fov, args.focallength, args.replayui, &args.adsmult, &args.scopemult, [&args.sidebutton1, &args.sidebutton2]);
             let mouse_sens = core::parse_mouse_sens(&args.mousesens);
             let opts = core::PlayOptions { sync: true, width: args.width, height: args.height, windowed: args.windowed, mouse_sens, client, dxvk: args.dxvk, class_buttons: args.classbuttons, run: true };
             error = core::play(&args.name, &args.password, args.remember, std::path::Path::new(&args.gamedir), &opts, &progress, &move || {
@@ -457,7 +451,7 @@ fn main() {
         let last = std::sync::Mutex::new(String::new());
         let saved = core::settings();
         let cm = saved_client_mods(&saved);
-        let client = core::client_mods(cm.on, &cm.maxfps, &cm.fov, cm.focallength, cm.replayui, &cm.adsmult, &cm.scopemult, [&cm.sidebuttons[0], &cm.sidebuttons[1]]);
+        let client = core::client_mods(core::client_mods_on(), &cm.maxfps, &cm.fov, cm.focallength, cm.replayui, &cm.adsmult, &cm.scopemult, [&cm.sidebuttons[0], &cm.sidebuttons[1]]);
         let mouse_sens = saved.get("mousesens").and_then(|v| core::parse_mouse_sens(v));
         let opts = core::PlayOptions {
             sync: !args.iter().any(|a| a == "--nosync"),
