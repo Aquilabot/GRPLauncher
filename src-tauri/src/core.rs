@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 30;
+pub const VERSION: u32 = 31;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 
 pub struct Config {
