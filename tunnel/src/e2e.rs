@@ -1,8 +1,3 @@
-//! Game -> client relay -> server relay -> servers and back, all on the loopback.
-//!
-//! The "servers" are echo sockets that answer every datagram with the address and port they saw it from in front of
-//! it, so a test sees what the lobby and the match servers would see.
-
 use crate::client::{ClientConfig, ClientRelay};
 use crate::frame::{Header, Hello, Kind, Welcome, MAX_INNER};
 use crate::server::{is_player_address, ServerConfig, ServerRelay};
@@ -64,7 +59,6 @@ fn client(server: &ServerRelay, ports: &[u16]) -> ClientConfig {
     c
 }
 
-/// A game: one socket for every server, as the real one.
 struct Game {
     sock: UdpSocket,
 }
@@ -76,7 +70,6 @@ impl Game {
         Game { sock }
     }
 
-    /// Sends to a local port, returns where the server saw it from and checks the echo.
     fn ask(&self, local_port: u16, payload: &[u8]) -> SocketAddr {
         self.sock.send_to(payload, ("127.0.0.1", local_port)).unwrap();
         let mut buf = vec![0u8; 65536];
@@ -112,7 +105,7 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
 fn many_players_keep_their_own_address_both_ways() {
     let (lobby, matchs) = (Echo::start(), Echo::start());
     let mut cfg = server(vec![lobby.port, matchs.port]);
-    cfg.max_per_address = 32; // every test player comes from 127.0.0.1
+    cfg.max_per_address = 32;
     let relay = ServerRelay::start(cfg).unwrap();
     let w = relay.whois_addr().unwrap();
     let sizes = [1usize, 14, 100, 548, 981, 1300, 1350, 1400, MAX_INNER, 1472];
@@ -160,7 +153,6 @@ fn many_players_keep_their_own_address_both_ways() {
         assert!(answer.contains(" player"), "{}", answer);
         ips.push(lobby_saw.ip());
     }
-    // Every player its own address, each in a /16 of its own.
     let mut nets: Vec<u8> = ips.iter().map(|ip| if let IpAddr::V4(v) = ip { v.octets()[1] } else { 0 }).collect();
     nets.sort();
     nets.dedup();
@@ -205,7 +197,6 @@ fn a_player_without_the_tunnel_is_seen_as_before() {
 fn only_the_ports_the_relay_carries() {
     let (lobby, other) = (Echo::start(), Echo::start());
     let relay = ServerRelay::start(server(vec![lobby.port])).unwrap();
-    // The client asks for both; the server relay carries one.
     let c = ClientRelay::start(client(&relay, &[lobby.port, other.port])).unwrap();
     let game = Game::new();
     game.ask(c.local_port(lobby.port).unwrap(), b"ok");
@@ -228,7 +219,6 @@ fn the_tunnel_comes_back_after_the_server_relay_restarts() {
     let mut cfg = server(vec![lobby.port]);
     cfg.listen = addr;
     let _second = ServerRelay::start(cfg).unwrap();
-    // The first datagram after the restart gets a REJECT and is lost (the game resends); the relay says HELLO again.
     game.sock.send_to(b"lost", ("127.0.0.1", lp)).unwrap();
     wait_for("a new session", || c.session() != 0 && c.session() != old);
     game.ask(lp, b"after");
@@ -254,7 +244,6 @@ fn a_silent_session_is_closed_and_a_pinging_one_kept() {
     assert!(whois(w, &format!("WHOIS {}", ap.ip())).starts_with("PEER"));
     assert_eq!(whois(w, &format!("WHOIS {}", as_.ip())), format!("NONE {}", as_.ip()));
     assert!(p.stats().rtt_us > 0, "pings measure the round trip");
-    // The silent one speaks again: one datagram lost, then a new session at a new address.
     gs.sock.send_to(b"lost", ("127.0.0.1", s.local_port(lobby.port).unwrap())).unwrap();
     wait_for("a new session", || s.stats().sessions == 2);
     let again = gs.ask(s.local_port(lobby.port).unwrap(), b"y");
@@ -293,7 +282,7 @@ fn too_many_sessions_from_one_address() {
 
 #[test]
 fn no_server_relay_fails_fast() {
-    let silent = UdpSocket::bind("127.0.0.1:0").unwrap(); // takes the datagrams, never answers
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut cfg = ClientConfig::new(silent.local_addr().unwrap(), &[0]);
     cfg.ports = vec![(21031, 0)];
     cfg.handshake_timeout = Duration::from_millis(600);
@@ -317,15 +306,12 @@ fn duplicated_small_datagrams_arrive_once() {
     for i in 0..50u8 {
         game.ask(lp, &pattern(if i % 2 == 0 { 40 } else { 900 }, i));
     }
-    // Nothing more comes: each echo arrived once.
     game.sock.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
     assert!(game.sock.recv_from(&mut [0u8; 2048]).is_err());
     assert_eq!(lobby.received.load(Ordering::Relaxed), 50);
     assert_eq!(relay.stats().dropped, 25, "the second copy of each small datagram");
     assert_eq!(c.stats().dropped, 25);
 }
-
-// ---- frames written by hand: what somebody else on the network could send.
 
 fn raw_session(sock: &UdpSocket, server: SocketAddr, suite: &dyn Suite, ports: Vec<(u16, u16)>) -> Session {
     let (hs, pending) = suite.client_start().unwrap();
@@ -352,7 +338,6 @@ fn in_clear_a_session_cannot_be_used_from_another_address() {
     let other = UdpSocket::bind("127.0.0.1:0").unwrap();
     other.send_to(&s.seal_data(lobby.port, b"injected"), relay.local_addr()).unwrap();
     wait_for("the drop", || relay.stats().dropped == 1);
-    // A repeat of a frame already taken is dropped too.
     let f = s.seal_data(lobby.port, b"once");
     owner.send_to(&f, relay.local_addr()).unwrap();
     owner.send_to(&f, relay.local_addr()).unwrap();
@@ -360,7 +345,6 @@ fn in_clear_a_session_cannot_be_used_from_another_address() {
     assert_eq!(lobby.received.load(Ordering::Relaxed), 2);
 }
 
-/// Step 2 stand-in: a suite whose ciphers authenticate.
 struct ToySuite;
 struct ToyClient;
 impl ClientHandshake for ToyClient {
@@ -397,17 +381,14 @@ fn an_authenticating_suite_carries_and_follows_its_player() {
     cfg.suite = Arc::new(ToySuite);
     let relay = ServerRelay::start(cfg).unwrap();
     let w = relay.whois_addr().unwrap();
-    // Through the relays, with the 16-byte tag on every frame.
     let mut cc = client(&relay, &[lobby.port]);
     cc.suite = Arc::new(ToySuite);
     let c = ClientRelay::start(cc).unwrap();
     let seen = Game::new().ask(c.local_port(lobby.port).unwrap(), &pattern(MAX_INNER, 1));
     assert!(whois(w, &format!("WHOIS {}", seen.ip())).contains(" toy-account "));
-    // A client in clear is refused by an authenticating relay.
     let mut plain = client(&relay, &[lobby.port]);
     plain.suite = Arc::new(crate::suite::NullSuite);
     assert_eq!(ClientRelay::start(plain).err().unwrap().kind(), std::io::ErrorKind::ConnectionRefused);
-    // By hand: a frame that opens moves the session to its new address; a forged one does not.
     let a = UdpSocket::bind("127.0.0.1:0").unwrap();
     a.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let s = raw_session(&a, relay.local_addr(), &ToySuite, vec![(lobby.port, 1)]);

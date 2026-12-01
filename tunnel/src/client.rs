@@ -1,13 +1,3 @@
-//! The launcher's side: listens on 127.0.0.1 where the game expects its servers and carries every datagram to
-//! the server relay in one session.
-//!
-//! One relay serves one game. The game sends to the lobby and to the match servers from one UDP socket; the
-//! relay remembers, per listening port, where the game last sent from and hands it the answers from that port.
-//! The session is made before [`ClientRelay::start`] returns, so the launcher knows the tunnel works before it
-//! starts the game (and can start it without the tunnel when it does not). If the server relay forgets the
-//! session (restarted, or it timed out) the relay says HELLO again on its own; the servers then see the player at
-//! a new address, which the lobby treats as a new connection.
-
 use crate::frame::{Header, Hello, Kind, Reject, Welcome, BUF, HEADER_LEN, MAX_INNER, PORT_LEN};
 use crate::session::{micros_now, split_data, Session};
 use crate::suite::{ClientHandshake, NullSuite, Suite};
@@ -20,26 +10,18 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub struct ClientConfig {
-    /// The server relay (the VPS, UDP 21035).
     pub server: SocketAddr,
-    /// Where the game is told its servers are.
     pub listen_ip: Ipv4Addr,
-    /// (server port, local port): the relay listens on each local port for the server port. Local port 0 takes a
-    /// free one (tests: several relays on one machine; [`ClientRelay::local_port`] says which).
     pub ports: Vec<(u16, u16)>,
-    /// Who this is, for the server relay's log.
     pub label: String,
     pub suite: Arc<dyn Suite>,
     pub redundancy: Redundancy,
-    /// A PING after this long without sending anything, so the server relay keeps the session.
     pub keepalive: Duration,
-    /// How long `start` waits for the WELCOME.
     pub handshake_timeout: Duration,
     pub log: Log,
 }
 
 impl ClientConfig {
-    /// The relay the launcher runs: the same port numbers on 127.0.0.1 as on the server, in clear (step 1).
     pub fn new(server: SocketAddr, server_ports: &[u16]) -> ClientConfig {
         ClientConfig {
             server,
@@ -55,22 +37,16 @@ impl ClientConfig {
     }
 }
 
-/// What a relay has carried.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub up_datagrams: u64,
     pub up_bytes: u64,
     pub down_datagrams: u64,
     pub down_bytes: u64,
-    /// Datagrams that were not carried (no session yet, no game to hand them to, did not open, repeats).
     pub dropped: u64,
-    /// Game datagrams over [`MAX_INNER`]: carried, but the IP layer fragments them.
     pub oversize: u64,
-    /// Sessions made (more than one: the server relay forgot one and the relay said HELLO again).
     pub sessions: u64,
-    /// Round trip of the last PING, microseconds (0: none yet).
     pub rtt_us: u64,
-    /// The largest game datagram carried each way (the size budget in practice: [`crate::frame`]).
     pub up_largest: u64,
     pub down_largest: u64,
 }
@@ -130,8 +106,6 @@ const TICK: Duration = Duration::from_millis(100);
 const HELLO_EVERY: Duration = Duration::from_millis(250);
 
 impl ClientRelay {
-    /// Binds the ports, makes the session and starts carrying. Fails when a port is taken, or when the server
-    /// relay does not answer or refuses within `handshake_timeout`.
     pub fn start(cfg: ClientConfig) -> io::Result<ClientRelay> {
         let tunnel = UdpSocket::bind(if cfg.server.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
         tunnel.set_read_timeout(Some(TICK))?;
@@ -192,12 +166,10 @@ impl ClientRelay {
         Ok(relay)
     }
 
-    /// The local port the relay listens on for this server port.
     pub fn local_port(&self, server_port: u16) -> Option<u16> {
         self.shared.listeners.iter().find(|l| l.server_port == server_port).map(|l| l.local_port)
     }
 
-    /// The session id (0 while there is none).
     pub fn session(&self) -> u32 {
         self.shared.session.lock().unwrap().as_ref().map(|s| s.id).unwrap_or(0)
     }
@@ -218,7 +190,6 @@ impl ClientRelay {
         }
     }
 
-    /// Says BYE (the server relay frees the player's address at once) and stops.
     pub fn stop(mut self) {
         self.shutdown();
     }
@@ -227,7 +198,6 @@ impl ClientRelay {
         if self.shared.stop.swap(true, Ordering::SeqCst) {
             return;
         }
-        // Threads first: the timer would otherwise say HELLO again once the session is gone.
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
@@ -249,7 +219,6 @@ impl Drop for ClientRelay {
 }
 
 impl Shared {
-    /// Starts a new handshake and sends its HELLO.
     fn say_hello(&self) -> Result<(), String> {
         let mut nonce = [0u8; 16];
         random_bytes(&mut nonce);
@@ -280,7 +249,7 @@ impl Shared {
         while !self.stop.load(Ordering::Relaxed) {
             let (n, from) = match l.sock.recv_from(&mut buf) {
                 Ok(x) => x,
-                Err(_) => continue, // timeout (or a Windows ICMP report after the game closed its port)
+                Err(_) => continue,
             };
             if !from.ip().is_loopback() {
                 self.counters.dropped.fetch_add(1, Ordering::Relaxed);
@@ -383,7 +352,6 @@ impl Shared {
         }
     }
 
-    /// The session is gone on the server's side: drop it and say HELLO again.
     fn lost(&self, id: u32, why: &str) {
         let mut s = self.session.lock().unwrap();
         if s.as_ref().map(|s| s.id) != Some(id) {
@@ -449,7 +417,6 @@ impl Shared {
     }
 }
 
-/// Bytes the tunnel adds to each game datagram with this cipher overhead (step 1: 0, step 2: 16).
 pub fn overhead(cipher_overhead: usize) -> usize {
     HEADER_LEN + PORT_LEN + cipher_overhead
 }

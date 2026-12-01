@@ -1,30 +1,17 @@
-// Anonymous usage data, sent to the server (POST /telemetry) so bugs nobody reports show up: our version.dll writes
-// what a run of the game measured (frame times, how held keys arrived, the system) to grp-telemetry/session-<unix>.json
-// in the game folder; after the game exits, each finished file goes once, with what the launcher knows (its version,
-// the DLL's hash, the system it runs on, DXVK and window settings), and is deleted. The server keeps it without the
-// account's name (QuazalWV/Telemetry2016.cs). "Datos de uso anónimos" in the window (telemetry=0 in settings.txt) or
-// GRP_NO_TELEMETRY turn it off: the DLL then writes nothing (Telemetry=0 in grp-client.ini) and what is left is deleted.
-// It runs on a thread of its own: it never holds up the game, and what goes wrong only goes to launcher.log.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::core::{base_url, escape, log, settings, sha256_file, VERSION};
 
 pub const DIR: &str = "grp-telemetry";
-/// The server's cap on one report (Telemetry.MaxDataBytes), with room for what the launcher adds.
 const MAX_FILE: u64 = 60 << 10;
-/// Files older than this are deleted unsent (a launcher that was off for weeks).
 const MAX_AGE: Duration = Duration::from_secs(14 * 86400);
 const PER_PASS: usize = 5;
 
-/// "Datos de uso anónimos": on unless the player turned it off.
 pub fn on() -> bool {
     settings().get("telemetry").map_or(true, |v| v != "0") && std::env::var_os("GRP_NO_TELEMETRY").is_none()
 }
 
-/// Sends the finished reports on a thread of its own, after `delay`. Only files last written before `before` go (at a
-/// sign-in, the game about to start writes a new one; after the game exits, all of them). `name` and `token` are
-/// the session's.
 pub fn send_soon(game_dir: PathBuf, name: String, token: String, delay: Duration, before: Option<SystemTime>) {
     if name.is_empty() || token.is_empty() {
         return;
@@ -37,7 +24,6 @@ pub fn send_soon(game_dir: PathBuf, name: String, token: String, delay: Duration
     });
 }
 
-/// The finished reports in the folder, oldest first: session-*.json last written before `before`.
 fn pending(game_dir: &Path, before: Option<SystemTime>) -> Vec<(PathBuf, SystemTime)> {
     let Ok(rd) = std::fs::read_dir(game_dir.join(DIR)) else { return Vec::new() };
     let mut v: Vec<(PathBuf, SystemTime)> = rd
@@ -99,7 +85,6 @@ fn send_pending(game_dir: &Path, name: &str, token: &str, before: Option<SystemT
     }
 }
 
-/// What the launcher adds to each report: its version, the DLL's hash, the system and the display settings.
 fn launcher_part(game_dir: &Path) -> serde_json::Value {
     let s = settings();
     let dll = sha256_file(&game_dir.join("version.dll")).map(|h| h[..8].to_string()).unwrap_or_default();
@@ -115,7 +100,6 @@ fn launcher_part(game_dir: &Path) -> serde_json::Value {
     })
 }
 
-/// The report as it goes: the DLL's JSON object with the launcher's part in "launcher". None when the file is not one.
 fn report(p: &Path, extra: &serde_json::Value) -> Option<String> {
     if std::fs::metadata(p).ok()?.len() > MAX_FILE {
         return None;
@@ -138,7 +122,6 @@ fn send_one(data: &str, name: &str, token: &str) -> Result<String, String> {
         Err(e) => return Err(e.to_string()),
     };
     let answer = answer.trim().to_string();
-    // for good: stored, or a report this server will never take (turned off there, or not valid)
     if answer.starts_with("OK") || ["ERR off", "ERR size", "ERR data", "ERR empty"].contains(&answer.as_str()) {
         return Ok(answer);
     }
@@ -162,7 +145,7 @@ mod tests {
         let all: Vec<String> = pending(&dir, None).iter().map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(all, vec!["session-1.json", "session-2.json"]);
         let cut = std::fs::metadata(t.join("session-2.json")).unwrap().modified().unwrap();
-        assert_eq!(pending(&dir, Some(cut)).len(), 1);   // the one the starting game writes stays
+        assert_eq!(pending(&dir, Some(cut)).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

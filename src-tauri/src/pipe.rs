@@ -1,6 +1,3 @@
-// The pipe the game's own launcher protocol runs on, \\.\pipe\Ghost_Recon_Phantoms.
-// Messages are a sequence of [u32 byte length][UTF-16LE text]; the game sends ["v2"][command].
-// Answers are binary: a status byte 01 followed by the value; only notifyclientstart answers with a framed string.
 use std::sync::{Mutex, OnceLock};
 
 static USER: OnceLock<Mutex<String>> = OnceLock::new();
@@ -53,21 +50,18 @@ fn reply(request: &[String]) -> Option<Vec<u8>> {
         "notifyclientstart" => Some(frame(&["ok"])),
         "showeula" => Some(vec![1, 0]),
         "getdistributionsource" => ok(frame(&[""])),
-        // the server checks the session token inside the user string; the password field is not used
         "getlogininfo" => ok(frame(&[&user(), "grp"])),
         "getproxy" => Some(vec![1, 0, 0, 0, 0, 0]),
         _ => ok(vec![]),
     }
 }
 
-/// Starts answering the game (once); later calls only change the user string handed to it.
 pub fn start(game_user: String) {
     *USER.get_or_init(|| Mutex::new(String::new())).lock().unwrap() = game_user;
     static STARTED: OnceLock<()> = OnceLock::new();
     if STARTED.set(()).is_err() {
         return;
     }
-    // The game fires several requests back to back, each on a new connection: several instances listen.
     for _ in 0..4 {
         std::thread::spawn(serve);
     }
@@ -89,7 +83,6 @@ fn serve() {
     const ERROR_PIPE_CONNECTED: u32 = 535;
     let name: Vec<u16> = r"\\.\pipe\Ghost_Recon_Phantoms".encode_utf16().chain(std::iter::once(0)).collect();
     loop {
-        // The game switches the pipe to message read mode, so it has to be a message pipe.
         let h = unsafe { CreateNamedPipeW(name.as_ptr(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE, 255, 4096, 4096, 0, std::ptr::null()) };
         if h == INVALID_HANDLE_VALUE {
             crate::core::log(&format!("pipe: create failed {}", unsafe { GetLastError() }));

@@ -1,44 +1,10 @@
-//! The tunnel's datagrams.
-//!
-//! ```text
-//! 0   u8   version, 0xA1 (protocol 1)
-//! 1   u8   kind (Kind)
-//! 2   u32  session id, little endian (0 in a HELLO)
-//! 6   u64  counter, little endian: per session and direction, from 1; the nonce of the cipher and the
-//!          replay window's index (0 in HELLO, WELCOME and REJECT)
-//! 14  ...  body
-//! ```
-//!
-//! HELLO, WELCOME and REJECT go in clear (their handshake bytes are the suite's business). DATA, PING, PONG and BYE
-//! carry a body sealed by the session's cipher with the 14 header bytes as associated data. A DATA body opens to
-//! `[u16 server port][the game's datagram]`.
-//!
-//! # Size budget
-//!
-//! The game's datagram is not wrapped in another IP/UDP header: the tunnel datagram replaces the game's, so what it
-//! adds is `HEADER_LEN + 2` (16 bytes) now, plus the cipher's tag (16 for ChaCha20-Poly1305) in step 2: 32 bytes.
-//!
-//! The largest datagram of the game's traffic is 981 bytes: the lobby cuts RMC messages in fragments of 963 bytes
-//! (`RMC.MaxRmcPayloadSize`) and adds the PRUDP header and checksum; Phoenix's servers sent the same 981 at most in
-//! every capture of 16/17-nov (lobby and match, both directions). 981 + 32 = 1013 bytes, under every path:
-//! 1472 (Ethernet, IPv4), 1464 (PPPoE), 1452 (IPv6), 1232 (the IPv6 minimum MTU of 1280). Step 3's redundancy
-//! duplicates whole datagrams and adds nothing to each. [`MAX_INNER`] is the largest game datagram that still fits
-//! a 1472-byte UDP payload with step 2's overhead; a bigger one is still carried (the IP layer fragments it) and
-//! counted as oversize.
-
 pub const VERSION: u8 = 0xA1;
 pub const HEADER_LEN: usize = 14;
-/// The server port in front of a DATA body.
 pub const PORT_LEN: usize = 2;
-/// The largest UDP payload that crosses an Ethernet path over IPv4 unfragmented.
 pub const PATH_UDP_PAYLOAD: usize = 1472;
-/// Step 2's tag (ChaCha20-Poly1305).
 pub const AEAD_TAG: usize = 16;
-/// The largest game datagram that fits [`PATH_UDP_PAYLOAD`] with step 2's overhead: 1440 bytes.
 pub const MAX_INNER: usize = PATH_UDP_PAYLOAD - HEADER_LEN - PORT_LEN - AEAD_TAG;
-/// The largest datagram the game sends (measured, see above).
 pub const GAME_MAX_DATAGRAM: usize = 981;
-/// Buffers: the largest UDP payload there is.
 pub const BUF: usize = 65536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,23 +33,17 @@ impl Kind {
         })
     }
 
-    /// Kinds whose body goes through the session's cipher.
     pub fn sealed(self) -> bool {
         matches!(self, Kind::Data | Kind::Ping | Kind::Pong | Kind::Bye)
     }
 }
 
-/// Why a server relay turned a datagram away (the body of a REJECT).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Reject {
-    /// No such session (the server relay restarted, or the session timed out): say HELLO again.
     UnknownSession = 1,
-    /// Every player address is taken.
     Full = 2,
-    /// The HELLO did not parse or the suite refused it.
     BadHello = 3,
-    /// Too many sessions from this address.
     TooMany = 4,
 }
 
@@ -116,7 +76,6 @@ impl Header {
         h
     }
 
-    /// The header and the body after it; None for anything that is not a frame of this protocol.
     pub fn parse(buf: &[u8]) -> Option<(Header, &[u8])> {
         if buf.len() < HEADER_LEN || buf[0] != VERSION {
             return None;
@@ -128,17 +87,11 @@ impl Header {
     }
 }
 
-/// A client's HELLO body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hello {
-    /// Ties a WELCOME (and a repeated HELLO) to this attempt.
     pub nonce: [u8; 16],
-    /// (server port, local port) for each port the client relay listens on: the lobby gives a tunnelled player
-    /// 127.0.0.1 and the local port instead of the server's address and port.
     pub ports: Vec<(u16, u16)>,
-    /// Who this is, for the server relay's log (the account name; empty when not known).
     pub label: String,
-    /// The suite's first handshake message (empty in step 1).
     pub handshake: Vec<u8>,
 }
 
@@ -180,14 +133,11 @@ impl Hello {
     }
 }
 
-/// The server relay's answer to a HELLO.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Welcome {
     pub session: u32,
     pub nonce: [u8; 16],
-    /// The server ports this relay carries to.
     pub ports: Vec<u16>,
-    /// The suite's answer (empty in step 1).
     pub handshake: Vec<u8>,
 }
 
@@ -258,9 +208,9 @@ mod tests {
 
     #[test]
     fn not_a_frame() {
-        assert!(Header::parse(&[0xA1, 3, 0, 0]).is_none()); // short
+        assert!(Header::parse(&[0xA1, 3, 0, 0]).is_none());
         let mut v = Header { kind: Kind::Data, session: 1, counter: 1 }.bytes().to_vec();
-        v[0] = 0x00; // a PRUDP datagram or anything else
+        v[0] = 0x00;
         assert!(Header::parse(&v).is_none());
         v[0] = VERSION;
         v[1] = 99;
@@ -275,7 +225,6 @@ mod tests {
         let (hdr, body) = Header::parse(&v).unwrap();
         assert_eq!(hdr.kind, Kind::Hello);
         assert_eq!(Hello::decode(body).unwrap(), h);
-        // Cut anywhere: no panic, no hello.
         for cut in 0..body.len() {
             assert!(Hello::decode(&body[..cut]).is_none());
         }
@@ -294,7 +243,6 @@ mod tests {
     #[test]
     fn budget() {
         assert_eq!(MAX_INNER, 1440);
-        // The game's largest datagram fits even the IPv6 minimum path with step 2's overhead.
         assert!(GAME_MAX_DATAGRAM + HEADER_LEN + PORT_LEN + AEAD_TAG <= 1280 - 40 - 8);
     }
 }

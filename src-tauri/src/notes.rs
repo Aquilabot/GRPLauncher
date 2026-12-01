@@ -1,8 +1,3 @@
-// Release notes: <base>/launcher/notes.json, a public file the server's admin edits by hand or with
-// research/tools/deploy/notes-add.sh. Newest first:
-//   [{ "id": 7, "date": "2026-11-19", "tag": "servidor", "title": "...", "items": ["...", "..."] }]
-// The file comes from the network, so it is read with limits and an entry that does not fit is dropped; a file that
-// is missing, too big or not a list gives no notes, and the window then looks as it did before notes existed.
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::time::Duration;
@@ -10,7 +5,7 @@ use std::time::Duration;
 pub const MAX_BYTES: usize = 64 * 1024;
 pub const MAX_NOTES: usize = 50;
 pub const MAX_ITEMS: usize = 12;
-pub const MAX_TITLE: usize = 120; // characters
+pub const MAX_TITLE: usize = 120;
 pub const MAX_ITEM: usize = 400;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
@@ -24,7 +19,7 @@ pub enum Tag {
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Note {
     pub id: u32,
-    pub date: String, // "YYYY-MM-DD", or empty when the file had none or a wrong one
+    pub date: String,
     pub tag: Option<Tag>,
     pub title: String,
     pub items: Vec<String>,
@@ -70,7 +65,6 @@ fn note(raw: Raw) -> Option<Note> {
     })
 }
 
-/// The notes in a notes.json, newest (highest id) first, each id once, at most MAX_NOTES.
 pub fn parse(text: &str) -> Vec<Note> {
     if text.len() > MAX_BYTES {
         return Vec::new();
@@ -86,7 +80,6 @@ pub fn parse(text: &str) -> Vec<Note> {
     notes
 }
 
-/// The server's notes; none when it cannot be reached or the file is wrong.
 pub fn fetch() -> Vec<Note> {
     let url = format!("{}/launcher/notes.json", crate::core::base_url());
     let r = (|| -> Result<String, String> {

@@ -1,13 +1,3 @@
-//! How a session's datagrams are protected: the seam for step 2.
-//!
-//! A [`Suite`] runs the handshake (the bytes a HELLO and its WELCOME carry) and gives each side a [`CipherPair`].
-//! Every frame after the handshake goes through a [`Cipher`]: `seal` with the 14 header bytes as associated data
-//! and the frame's counter as nonce, `open` the same way. Step 1 is [`NullSuite`]: empty handshake, ciphers that
-//! copy. Step 2 is a Noise suite (`Noise_NK_25519_ChaChaPoly_BLAKE2s` with the server relay's static key pinned in
-//! the launcher, the session token inside the first message) whose split gives two ChaCha20-Poly1305 keys: nothing
-//! else in the relays changes. A suite whose ciphers authenticate also lets a session follow its player to a new
-//! address (a NAT that moves the port); with [`NullSuite`] a session stays with the address that said HELLO.
-
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,44 +10,33 @@ impl fmt::Display for CipherError {
 }
 
 pub trait Cipher: Send + Sync {
-    /// Bytes `seal` adds (the tag).
     fn overhead(&self) -> usize;
-    /// True when `open` proves who sealed (an AEAD); false for [`NullCipher`].
     fn authenticates(&self) -> bool;
-    /// Appends the sealed `plain` to `out`.
     fn seal(&self, aad: &[u8], counter: u64, plain: &[u8], out: &mut Vec<u8>);
-    /// Appends the opened `sealed` to `out`.
     fn open(&self, aad: &[u8], counter: u64, sealed: &[u8], out: &mut Vec<u8>) -> Result<(), CipherError>;
 }
 
-/// One cipher per direction.
 pub struct CipherPair {
     pub send: Box<dyn Cipher>,
     pub recv: Box<dyn Cipher>,
 }
 
-/// The client's side of a handshake between its HELLO and the WELCOME.
 pub trait ClientHandshake: Send {
     fn finish(self: Box<Self>, welcome: &[u8]) -> Result<CipherPair, String>;
 }
 
-/// What the server relay learns from a HELLO it accepts.
 pub struct Accepted {
     pub welcome: Vec<u8>,
     pub ciphers: CipherPair,
-    /// Who the handshake proved this is (step 2: the account of the session token); None in step 1.
     pub identity: Option<String>,
 }
 
 pub trait Suite: Send + Sync {
     fn name(&self) -> &'static str;
-    /// The client's first message (into the HELLO) and its state until the WELCOME.
     fn client_start(&self) -> Result<(Vec<u8>, Box<dyn ClientHandshake>), String>;
-    /// The server's answer to a HELLO's handshake bytes.
     fn server_accept(&self, hello: &[u8]) -> Result<Accepted, String>;
 }
 
-/// Step 1: carries datagrams as they are.
 pub struct NullCipher;
 
 impl Cipher for NullCipher {
@@ -112,8 +91,6 @@ impl Suite for NullSuite {
 pub(crate) mod tests {
     use super::*;
 
-    /// A stand-in for step 2 in the tests: XOR with a key byte and a 16-byte check, so a frame that was not sealed
-    /// with the key does not open and the relays' handling of `overhead` and `authenticates` is exercised.
     pub struct ToyCipher(pub u8);
 
     impl ToyCipher {

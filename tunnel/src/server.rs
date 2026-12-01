@@ -1,25 +1,3 @@
-//! The VPS's side: takes the sessions of the client relays on one UDP port and gives each player its own address
-//! towards the servers on the same machine.
-//!
-//! # Who the servers see
-//!
-//! The lobby and the match servers know a player by where its datagrams come from: a connection belongs to the
-//! address that opened it, the match pass is the address the lobby saw, the session token is checked against the
-//! address that signed in (`GRP_TOKEN_BIND`). So each session gets one socket bound to an address of its own,
-//! `127.N.0.1` with N from 64 to 254 (Linux routes all of 127/8 to the loopback), and sends to every server port
-//! from it, as the game sends from one socket. Lobby and match see the same address for one player; two players
-//! never share a /16, so the match pass's "same /16" tolerance never lets one tunnelled player pass for another.
-//! 191 players at once; a freed address waits `reuse_after` before the next session takes it, so nothing the
-//! servers still hold for the last player carries over.
-//!
-//! # The whois
-//!
-//! What the servers cannot see, the real address and the client relay's ports, the lobby asks on a UDP port on
-//! 127.0.0.1 (`--whois`): `WHOIS 127.65.0.1` is answered with
-//! `PEER 127.65.0.1 <real ip:port> <session> <identity|-> <label|-> <server port>=<local port>,...` or
-//! `NONE 127.65.0.1`; `LIST` gives one PEER line per session. Only this machine can ask (the socket is bound to
-//! the loopback).
-
 use crate::frame::{self, Header, Hello, Kind, Reject, Welcome, BUF, MAX_INNER};
 use crate::session::{split_data, Session};
 use crate::suite::{NullSuite, Suite};
@@ -32,16 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// The players' addresses: 127.N.0.1 for N in this range.
 pub const FIRST_OCTET: u8 = 64;
 pub const LAST_OCTET: u8 = 254;
 
-/// The address of the player at this octet.
 pub fn player_address(octet: u8) -> Ipv4Addr {
     Ipv4Addr::new(127, octet, 0, 1)
 }
 
-/// Is this one of the players' addresses? (What the lobby's `Tunnel.IsTunnelAddress` checks too.)
 pub fn is_player_address(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
@@ -53,21 +28,14 @@ pub fn is_player_address(ip: IpAddr) -> bool {
 }
 
 pub struct ServerConfig {
-    /// Where the client relays send (0.0.0.0:21035 on the VPS).
     pub listen: SocketAddr,
-    /// The servers' address on this machine.
     pub backend: Ipv4Addr,
-    /// The server ports a session may reach (lobby 21030-21031, match servers 21032-21034).
     pub ports: Vec<u16>,
-    /// The whois socket (127.0.0.1:21039 on the VPS); None: no whois.
     pub whois: Option<SocketAddr>,
     pub suite: Arc<dyn Suite>,
     pub redundancy: Redundancy,
-    /// A session that says nothing for this long is closed (the client relay pings every 10 s).
     pub idle_timeout: Duration,
-    /// Sessions from one IP address at once (players behind one router).
     pub max_per_address: usize,
-    /// How long a freed player address waits before another session takes it.
     pub reuse_after: Duration,
     pub log: Log,
 }
@@ -93,16 +61,11 @@ impl ServerConfig {
 pub struct Stats {
     pub sessions: u64,
     pub sessions_open: u64,
-    /// Datagrams from the players to the servers.
     pub up_datagrams: u64,
     pub up_bytes: u64,
-    /// Datagrams from the servers to the players.
     pub down_datagrams: u64,
     pub down_bytes: u64,
-    /// Frames and datagrams not carried: unknown session, from another address, did not open, repeats, a port
-    /// the relay does not carry.
     pub dropped: u64,
-    /// Server datagrams over [`MAX_INNER`].
     pub oversize: u64,
 }
 
@@ -150,7 +113,6 @@ impl Peer {
 struct Peers {
     by_id: HashMap<u32, Arc<Peer>>,
     by_octet: HashMap<u8, u32>,
-    /// Free octets, the longest free first; with when they were freed (None: never used).
     free: VecDeque<(u8, Option<Instant>)>,
 }
 
@@ -261,7 +223,6 @@ impl ServerRelay {
         }
     }
 
-    /// The whois answer for a player address (what the lobby gets).
     pub fn whois(&self, ip: Ipv4Addr) -> String {
         self.shared.whois_answer(ip)
     }
@@ -331,7 +292,6 @@ impl Shared {
             return;
         };
         let mut peers = self.peers.lock().unwrap();
-        // A HELLO said again (its WELCOME was lost): the same WELCOME.
         if let Some(p) = peers.by_id.values().find(|p| p.nonce == hello.nonce && *p.real.lock().unwrap() == from) {
             let _ = self.sock.send_to(&p.welcome, from);
             return;
@@ -415,7 +375,6 @@ impl Shared {
             return;
         };
         let real = *peer.real.lock().unwrap();
-        // In clear anybody could write a frame for a session; only an authenticated one may move it.
         if from != real && !peer.session.authenticates() {
             self.drop_one();
             return;
@@ -452,7 +411,6 @@ impl Shared {
         }
     }
 
-    /// What the servers send to one player, into its session.
     fn backend_loop(&self, peer: Arc<Peer>) {
         let mut buf = vec![0u8; BUF];
         while !peer.closed.load(Ordering::Relaxed) && !self.stop.load(Ordering::Relaxed) {
@@ -505,7 +463,6 @@ impl Shared {
             for id in idle {
                 self.close(id, "silent");
             }
-            // Threads of closed sessions end within a tick; forget them.
             let mut threads = self.threads.lock().unwrap();
             let (done, running): (Vec<_>, Vec<_>) = threads.drain(..).partition(|t| t.is_finished());
             *threads = running;

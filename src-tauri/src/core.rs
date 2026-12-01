@@ -1,5 +1,3 @@
-// Everything the launcher does that is not the window: settings, the account service, self-update, the game
-// folder check and download, the resolution, and starting the game.
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -7,8 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-/// The language of what the launcher tells the player: Spanish, the server's home language, unless the window chose
-/// English ("lang" in settings.txt, set_english). The log stays in English either way.
 static ENGLISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_english(on: bool) {
@@ -19,31 +15,27 @@ pub fn english() -> bool {
     ENGLISH.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// One of the two texts, by the player's language.
 pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-/// Of this launcher; the server tells when there is a newer one (/launcher/version.txt or /launcher/version-linux.txt) and may refuse older ones.
 pub const VERSION: u32 = 29;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 
 pub struct Config {
     pub server: String,
-    pub account_host: String, // account service and downloads; empty = the same as server
-    pub account_port: u16,    // TCP
-    pub account_url: String,  // full address of the account service and downloads; empty = see base_url
-    pub port: u16,            // UDP, lobby
+    pub account_host: String,
+    pub account_port: u16,
+    pub account_url: String,
+    pub port: u16,
     pub access_key: String,
-    pub sign_key: String, // public key the server's lists are signed with (64 hex); see list_key
+    pub sign_key: String,
     pub language: String,
-    // Linux only: the Wine prefix the game runs in and the Proton umu-run uses.
     pub prefix: String,
     pub proton: String,
-    // The game's UDP through the tunnel (issue #34): tunnel=1 in launcher.ini, off by default until tried live.
     pub tunnel: bool,
-    pub tunnel_port: u16,     // the server relay's UDP port on `server`
-    pub tunnel_ports: String, // the server ports the game reaches through it ("21030-21034")
+    pub tunnel_port: u16,
+    pub tunnel_ports: String,
 }
 
 pub fn read_pairs(file: &Path) -> HashMap<String, String> {
@@ -97,7 +89,6 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 
-/// Settings and log. Windows: %APPDATA%\GRPLauncher. Linux: ~/.config/GRPLauncher.
 pub fn data_dir() -> PathBuf {
     #[cfg(windows)]
     return env_dir("APPDATA").join("GRPLauncher");
@@ -105,12 +96,10 @@ pub fn data_dir() -> PathBuf {
     return std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("GRPLauncher");
 }
 
-/// What the player chose last (never the password): settings.txt in data_dir, "key=value" lines.
 pub fn settings() -> HashMap<String, String> {
     read_pairs(&data_dir().join("settings.txt"))
 }
 
-/// Sets some keys of settings.txt and keeps the others.
 pub fn save_settings(changes: &[(&str, String)]) {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _g = LOCK.lock();
@@ -127,7 +116,6 @@ fn share_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local").join("share")).join("GRPLauncher")
 }
 
-/// Where the launcher installs the game.
 pub fn default_game_dir() -> PathBuf {
     #[cfg(windows)]
     return env_dir("LOCALAPPDATA").join("GRP").join("Ghost Recon Phantoms");
@@ -135,15 +123,9 @@ pub fn default_game_dir() -> PathBuf {
     return share_dir().join("Ghost Recon Phantoms");
 }
 
-/// The community server's own address and the encrypted address of its account service. Launchers up to version 3
-/// talked to it in plain HTTP on port 21080; a launcher.ini from those days has no "accounturl" and names the
-/// server by this address, and gets HTTPS from this version on.
 const HOME_SERVER: &str = "56.127.0.17";
 const HOME_ACCOUNT_URL: &str = "https://grp.limacashout.pro";
 
-/// Where sign-in, updates and game files come from: "accounturl" of launcher.ini when it is there (any http or
-/// https address, no trailing slash); the encrypted address for the community server; otherwise plain HTTP on
-/// accounthost (or server) and accountport, which is what a server on your own machine uses.
 pub fn base_url() -> String {
     let c = config();
     if !c.account_url.is_empty() {
@@ -165,10 +147,6 @@ pub fn log(s: &str) {
     }
 }
 
-// ---- account service ----
-
-/// What goes to the server instead of the password: PBKDF2-HMAC-SHA1(password, "grp2016:" + lowercase name),
-/// 50000 rounds, 32 bytes, in hex. The server stores it salted and hashed again.
 fn secret(name: &str, password: &str) -> String {
     let mut out = [0u8; 32];
     pbkdf2::pbkdf2_hmac::<sha1::Sha1>(password.as_bytes(), format!("grp2016:{}", name.to_lowercase()).as_bytes(), 50000, &mut out);
@@ -179,7 +157,6 @@ pub(crate) fn escape(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' { (b as char).to_string() } else { format!("%{:02X}", b) }).collect()
 }
 
-/// One line back from the account service: "OK ..." or "ERR <reason>"; a network failure comes back as "NET <text>".
 fn post(path: &str, form: &str) -> String {
     let r = ureq::post(&format!("{}{}", base_url(), path))
         .timeout(Duration::from_secs(12))
@@ -202,22 +179,18 @@ pub fn register(invite: &str, name: &str, password: &str) -> String {
     post("/register", &body)
 }
 
-/// The recovery key in an "OK <key>" answer (/register with recovery=1, /recovery), if there is one.
 pub fn recovery_key(answer: &str) -> Option<String> {
     answer.strip_prefix("OK ").map(str::trim).filter(|k| !k.is_empty() && !k.contains(' ')).map(str::to_string)
 }
 
-/// An answer fit for the log: the recovery key it may carry never goes there.
 pub fn loggable(answer: &str) -> &str {
     if recovery_key(answer).is_some() { "OK (recovery key shown to the player)" } else { answer }
 }
 
-/// A new password given the current one: "OK", "ERR login" (wrong current password, or banned)...
 pub fn change_password(name: &str, password: &str, new_password: &str) -> String {
     post("/password", &format!("name={}&secret={}&newsecret={}", escape(name), secret(name, password), secret(name, new_password)))
 }
 
-/// A new recovery key (it replaces the earlier one): "OK <key>" or "ERR login"...
 pub fn new_recovery_key(name: &str, password: &str) -> String {
     post("/recovery", &format!("name={}&secret={}", escape(name), secret(name, password)))
 }
@@ -226,14 +199,10 @@ fn login(name: &str, password: &str, remember: bool) -> String {
     post("/login", &format!("name={}&secret={}&v={}{}", escape(name), secret(name, password), VERSION, if remember { "&remember=1" } else { "" }))
 }
 
-// "Mantener la sesión iniciada" (launcher 24): the server's remember key, kept in session.txt next to settings.txt
-// (never the password). /resume trades it for a game session and a new key, so a launcher opened at least once a
-// month signs in by itself; a password change, a reset or a sign-out ends it.
 fn kept_file() -> PathBuf {
     data_dir().join("session.txt")
 }
 
-/// The account whose session this launcher keeps, and its remember key.
 fn kept() -> Option<(String, String)> {
     let d = read_pairs(&kept_file());
     match (d.get("name"), d.get("remember")) {
@@ -242,7 +211,6 @@ fn kept() -> Option<(String, String)> {
     }
 }
 
-/// The name of the account this launcher keeps signed in, if any.
 pub fn kept_name() -> Option<String> {
     kept().map(|(n, _)| n)
 }
@@ -260,7 +228,6 @@ fn drop_kept() {
     let _ = std::fs::remove_file(kept_file());
 }
 
-/// "Cerrar sesión": the server forgets this launcher's key and the launcher its file.
 pub fn sign_out() {
     if let Some((n, k)) = kept() {
         let r = post("/logout", &format!("name={}&remember={}", escape(&n), escape(&k)));
@@ -270,7 +237,6 @@ pub fn sign_out() {
     clear_session();
 }
 
-// a sign-in with the password and no "keep me signed in": the key this launcher held is ended, not the new session
 fn sign_out_quietly() {
     if let Some((n, k)) = kept() {
         let _ = post("/logout", &format!("name={}&remember={}", escape(&n), escape(&k)));
@@ -282,8 +248,6 @@ fn resume(name: &str, key: &str) -> String {
     post("/resume", &format!("name={}&remember={}&v={}", escape(name), escape(key), VERSION))
 }
 
-/// A game session for the kept account without the password: (name, token, vault key), and the new remember key
-/// stored. None when there is no kept session for that name or the server refused it (then it is dropped).
 fn resume_kept(name: &str) -> Result<Option<Vec<String>>, String> {
     let Some(key) = kept_for(name) else { return Ok(None) };
     let answer = resume(name, &key);
@@ -333,9 +297,6 @@ fn clear_session() {
     }
 }
 
-/// Fetches the player's recent match history as JSON from POST /history.
-/// Uses the cached session token from the last sign-in when available, falling back to the password secret
-/// without replacing any active game session. Returns Err("NEED_AUTH") when neither is available.
 pub fn fetch_history(name: &str, password: &str, filter: &str, limit: u32) -> Result<serde_json::Value, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -378,13 +339,10 @@ pub fn fetch_history(name: &str, password: &str, filter: &str, limit: u32) -> Re
     serde_json::from_str::<serde_json::Value>(&resp).map_err(|_| explain(&resp))
 }
 
-/// A new password with the single-use code an admin gave the player, or with the account's recovery key: "OK",
-/// "ERR code" (wrong, used or expired)...
 pub fn reset_password(name: &str, code: &str, password: &str) -> String {
     post("/reset", &format!("name={}&code={}&secret={}", escape(name), escape(code), secret(name, password)))
 }
 
-/// "ERR banned <until, unix seconds, 0 for good> <reason>" in words: how long is left, and why.
 fn banned(rest: &str) -> String {
     let (until, reason) = rest.split_once(' ').unwrap_or((rest, ""));
     let until: u64 = until.parse().unwrap_or(0);
@@ -400,7 +358,6 @@ fn banned(rest: &str) -> String {
     format!("{} {}{}", tr("Tu cuenta está suspendida", "Your account is suspended"), when, why)
 }
 
-/// A time span in words, the two largest units: "6 días y 23 horas", "5 horas y 1 minuto", "12 minutos".
 fn left(seconds: u64) -> String {
     let unit = |n: u64, one: &str, many: &str| format!("{} {}", n, if n == 1 { one } else { many });
     let minutes = seconds.div_ceil(60).max(1);
@@ -432,24 +389,12 @@ pub fn explain(answer: &str) -> String {
     }
 }
 
-// ---- downloads ----
-
 pub fn get_text(url: &str, seconds: u64) -> Result<String, String> {
     ureq::get(url).timeout(Duration::from_secs(seconds)).call().map_err(|e| e.to_string())?.into_string().map_err(|e| e.to_string())
 }
 
-// ---- signed lists ----
-// What the launcher installs it learns from short lists on the server: the launcher's own version and hash, the game's
-// file list, the hash of each DLL it puts in the game folder, the patches of Yeti.big. A hash from the same server as
-// the file only proves the download arrived whole. Each list therefore comes with <list>.sig, made on the publisher's
-// machine with a key the server never holds (tools/sign.sh); a server somebody else got into can then withhold an
-// update, not hand out its own program.
-
-/// The public half of the key the community server's lists are signed with (tools/sign.sh --public).
 const HOME_SIGN_KEY: &str = "7938bd6dfb02299ad8193f2624808cd1d3997d5bac3d093b64a46025d018a3db";
 
-/// The key the lists of the configured server must carry: ours for the community server; for another server the
-/// "signkey" of launcher.ini, and none when it has none (your own machine: its lists are taken as they come).
 fn list_key() -> Result<Option<[u8; 32]>, String> {
     let c = config();
     let hex_key = if base_url() == HOME_ACCOUNT_URL { HOME_SIGN_KEY } else { c.sign_key.as_str() };
@@ -461,8 +406,6 @@ fn list_key() -> Result<Option<[u8; 32]>, String> {
     Ok(Some(key))
 }
 
-/// Whether `sig_hex` is the signature of the list `name` with the bytes `text`, by `key`. The name is signed with
-/// the bytes, so a list is only good in its own place (client/d3d9.txt cannot stand in for client/version.txt).
 fn verify_list(key: &[u8; 32], name: &str, text: &[u8], sig_hex: &str) -> Result<(), String> {
     use ed25519_dalek::{Signature, VerifyingKey};
     let mut sig = [0u8; 64];
@@ -475,8 +418,6 @@ fn verify_list(key: &[u8; 32], name: &str, text: &[u8], sig_hex: &str) -> Result
     key.verify_strict(&msg, &Signature::from_bytes(&sig)).map_err(|_| format!("{} does not carry the publisher's signature", name))
 }
 
-/// The list at `root` + `name`, refused unless its signature is good (when the server has a key: list_key). A list
-/// and its signature are two uploads, so a mismatch is asked for once more before it counts.
 fn get_list(root: &str, name: &str, seconds: u64) -> Result<String, String> {
     get_list_with(list_key()?.as_ref(), root, name, seconds)
 }
@@ -514,7 +455,6 @@ pub(crate) fn sha256_file(file: &Path) -> std::io::Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
-/// Downloads to <file>.part, continuing a partial one, and moves it into place when the hash is right.
 fn download(url: &str, file: &Path, size: u64, sha: &str, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
     let part = PathBuf::from(format!("{}.part", file.display()));
     if let Some(dir) = file.parent() {
@@ -529,7 +469,6 @@ fn download(url: &str, file: &Path, size: u64, sha: &str, progress: &mut dyn FnM
         }
         let attempt = (|| -> Result<(), String> {
             if have < size {
-                // no overall time limit (a file can take long); a stalled connection gives up after 30 s without data
                 let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).build();
                 let mut req = agent.get(url);
                 if have > 0 {
@@ -562,7 +501,7 @@ fn download(url: &str, file: &Path, size: u64, sha: &str, progress: &mut dyn FnM
                     let _ = std::fs::remove_file(file);
                     return std::fs::rename(&part, file).map_err(|e| e.to_string());
                 }
-                let _ = std::fs::remove_file(&part); // wrong content: start over
+                let _ = std::fs::remove_file(&part);
                 last = tr("el archivo descargado no coincide", "downloaded file checksum mismatch").into();
             }
         }
@@ -570,8 +509,6 @@ fn download(url: &str, file: &Path, size: u64, sha: &str, progress: &mut dyn FnM
     Err(format!("{} {}: {}", tr("No se pudo descargar", "Could not download"), file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), last))
 }
 
-/// Replaces this program when the server has a newer one, and starts it again. /launcher/version.txt (Windows) or
-/// /launcher/version-linux.txt (Linux) holds "<number> <sha256>". Returns true when the new one was started (the caller exits).
 pub fn self_update(args: &[String]) -> bool {
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -623,7 +560,7 @@ fn self_update_at(base: &str, key: Option<&[u8; 32]>, exe: &Path, current_versio
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
         }
-        std::fs::rename(exe, &old).map_err(|e| e.to_string())?; // a running program can be renamed, not overwritten
+        std::fs::rename(exe, &old).map_err(|e| e.to_string())?;
         if let Err(e) = std::fs::rename(&fresh, exe) {
             let _ = std::fs::rename(&old, exe);
             return Err(e.to_string());
@@ -647,15 +584,13 @@ struct BlockList {
 }
 
 struct Entry {
-    must_match: bool, // false: settings the player may change, only fetched when missing
+    must_match: bool,
     sha: String,
     size: u64,
     path: String,
     blocks: Option<BlockList>,
 }
 
-/// Parses manifest.txt: "vault <n>", "<f|d> <sha256> <size> <path>", and optional per-block hashes
-/// ("b <block_size> <sha_block_0> ...") immediately following a large 'f' entry.
 fn parse_manifest(text: &str) -> (String, Vec<Entry>) {
     let mut entries: Vec<Entry> = Vec::new();
     let mut vault = String::new();
@@ -676,7 +611,6 @@ fn parse_manifest(text: &str) -> (String, Vec<Entry>) {
             vault = a[1].to_string();
         }
         if a.len() == 4 && (a[0] == "f" || a[0] == "d") {
-            // paths come from the server: nothing absolute, nothing that climbs out of the game folder
             let p = a[3];
             if p.contains("..") || p.starts_with('/') || p.starts_with('\\') || p.contains(':') {
                 continue;
@@ -703,7 +637,6 @@ fn parse_block_line(rest: &str, file_size: u64) -> Option<BlockList> {
     Some(BlockList { block_size, hashes })
 }
 
-/// Fetches a contiguous byte range [start, start + len) via HTTP Range and requires 206 Partial Content with exact length.
 fn fetch_range(url: &str, start: u64, len: usize) -> Result<Vec<u8>, String> {
     if len == 0 {
         return Ok(Vec::new());
@@ -722,7 +655,6 @@ fn fetch_range(url: &str, start: u64, len: usize) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-/// Atomically replaces `dst` with `src`, preserving `dst` if the swap fails (handles Windows rename-over-existing).
 fn swap_file_into_place(src: &Path, dst: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
@@ -750,15 +682,10 @@ fn swap_file_into_place(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 enum DeltaOutcome {
-    /// Target file was reconstructed in a temp copy, full-file SHA-256 matched, and swapped into place.
     Patched { reused_blocks: usize, fetched_blocks: usize, fetched_bytes: u64 },
-    /// No blocks could be reused or server rejected Range; caller should fall back to full download().
     FallbackFull(String),
 }
 
-/// Updates an existing large file by comparing fixed-size blocks against `blocks`, fetching only differing blocks
-/// with HTTP Range into `<file>.delta.part`, verifying every block and the final full-file SHA-256, and swapping
-/// into place only on a full match. Never modifies `file` in place; a partial or bad update leaves `file` untouched.
 fn download_blocks(
     url: &str,
     file: &Path,
@@ -778,7 +705,6 @@ fn download_blocks(
         std::cmp::min(bsz, size - start) as usize
     };
 
-    // 1. Hash each local block to see what can be reused.
     let mut src = std::fs::File::open(file).map_err(|e| e.to_string())?;
     let mut matched = vec![false; n];
     let mut reused_blocks = 0usize;
@@ -806,10 +732,9 @@ fn download_blocks(
         return Ok(DeltaOutcome::FallbackFull("0 local blocks match".into()));
     }
 
-    // 2. Write reconstructed file into a temp copy alongside the target.
     let part = PathBuf::from(format!("{}.delta.part", file.display()));
     let _ = std::fs::remove_file(&part);
-    let max_range_bytes: u64 = 16 << 20; // coalesce consecutive missing blocks up to 16 MiB per Range request
+    let max_range_bytes: u64 = 16 << 20;
 
     let build = (|| -> Result<(usize, u64), String> {
         let mut dst = std::fs::File::create(&part).map_err(|e| e.to_string())?;
@@ -830,7 +755,6 @@ fn download_blocks(
                 i += 1;
                 continue;
             }
-            // Coalesce consecutive missing blocks up to max_range_bytes.
             let run_start = i;
             let mut run_bytes = 0usize;
             while i < n && !matched[i] {
@@ -848,7 +772,6 @@ fn download_blocks(
             for _attempt in 0..6 {
                 match fetch_range(url, byte_offset, run_bytes) {
                     Ok(buf) => {
-                        // Verify every block hash in this coalesced run before writing.
                         let mut pos = 0usize;
                         let mut ok = true;
                         for bi in run_start..i {
@@ -901,7 +824,6 @@ fn download_blocks(
         }
     };
 
-    // 3. Full-file size + SHA-256 verification before atomic swap.
     let ok = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0) == size
         && sha256_file(&part).map(|h| h == sha).unwrap_or(false);
     if !ok {
@@ -916,8 +838,6 @@ fn mtime(file: &Path) -> u128 {
     std::fs::metadata(file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0)
 }
 
-/// Makes the game folder equal to the vault's file list (manifest.txt: "vault <n>", then "<f|d> <sha256> <size> <path>",
-/// with optional "b <block_size> <sha>..." lines for large files > 64 MiB).
 fn sync_game(vault_key: &str, game_dir: &Path, patches: &[SlotPatch], progress: &dyn Fn(&str, f64)) -> Result<(), String> {
     let base = format!("{}/files/{}/", base_url(), vault_key);
     let key = list_key()?;
@@ -933,7 +853,6 @@ fn sync_game_at(base: &str, key: Option<&[u8; 32]>, game_dir: &Path, patches: &[
     log(&format!("vault {}: {} files", vault, entries.len()));
     std::fs::create_dir_all(game_dir).map_err(|e| format!("{}:\n{}\n{}", tr("No se pudo crear la carpeta del juego", "Could not create the game folder"), game_dir.display(), e))?;
 
-    // What was hashed before: path -> "size|modified|sha". A file whose size and time did not change is not hashed again.
     let cache_file = game_dir.join(".grp-files");
     let mut cache: HashMap<String, String> = HashMap::new();
     if let Ok(t) = std::fs::read_to_string(&cache_file) {
@@ -1020,17 +939,6 @@ fn sync_game_at(base: &str, key: Option<&[u8; 32]>, game_dir: &Path, patches: &[
     Ok(())
 }
 
-// ---- class buttons: an edited screen inside Yeti.big ----
-//
-// "Botones de clase": the deployment screen with ASSAULT, RECON and SUPPORT buttons is an edited copy of one file of
-// Yeti.big (InGameRespawn), written in place over the original, with the same length (the game walks the archive's
-// files by their sizes). The vault publishes it next to the client DLL, in client/ui/:
-//   ui.txt: one line per patch, "<path> <offset> <length> <size of the file> <sha256 of the original bytes>
-//           <sha256 of the new bytes>"
-//   <sha256>.bin: the bytes with that hash, the new ones and the original ones (to undo it and to check the file)
-// A file whose bytes at that place are neither is left alone. The vault's check of the game files counts a patched
-// file as its original (patched_equals), so it is never downloaded again for it.
-
 #[derive(Clone)]
 pub struct SlotPatch {
     path: String,
@@ -1058,7 +966,6 @@ fn is_sha(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// One line of client/ui/ui.txt, without its bytes yet.
 fn parse_slot_line(line: &str) -> Option<SlotPatch> {
     let a: Vec<&str> = line.split_whitespace().collect();
     if a.len() != 6 || a[0].contains("..") || a[0].starts_with('/') || a[0].starts_with('\\') || a[0].contains(':') || !is_sha(a[4]) || !is_sha(a[5]) {
@@ -1071,7 +978,6 @@ fn parse_slot_line(line: &str) -> Option<SlotPatch> {
     Some(SlotPatch { path: a[0].into(), offset: a[1].parse().ok()?, len, file_size: a[3].parse().ok()?, sha_orig: a[4].to_lowercase(), sha_new: a[5].to_lowercase(), orig: Vec::new(), new: Vec::new() })
 }
 
-/// The patches published in `client/ui/<listing>`, with their bytes checked. Any problem: logged, and none.
 fn fetch_slot_patches_from(vault_key: &str, listing: &str) -> Vec<SlotPatch> {
     let base = format!("{}/files/{}/client/ui/", base_url(), vault_key);
     let text = match get_list(&format!("{}/files/{}/", base_url(), vault_key), &format!("client/ui/{}", listing), 10) {
@@ -1104,7 +1010,7 @@ fn fetch_slot_patches_from(vault_key: &str, listing: &str) -> Vec<SlotPatch> {
 enum SlotState {
     Original,
     Patched,
-    Other(String), // why it is left alone
+    Other(String),
 }
 
 fn slot_state(file: &Path, p: &SlotPatch) -> SlotState {
@@ -1127,7 +1033,6 @@ fn slot_state(file: &Path, p: &SlotPatch) -> SlotState {
     }
 }
 
-/// sha256 of a file with the bytes at each (offset, orig) replaced: what a multi-patched file was before the patches.
 fn sha256_file_with_slots(file: &Path, reps: &[(u64, &[u8])]) -> std::io::Result<String> {
     let mut f = std::fs::File::open(file)?;
     let mut h = Sha256::new();
@@ -1153,8 +1058,6 @@ fn sha256_file_with_slots(file: &Path, reps: &[(u64, &[u8])]) -> std::io::Result
     Ok(hex::encode(h.finalize()))
 }
 
-/// A game file the vault lists with hash `sha` that differs only by one or more of our non-overlapping UI patches:
-/// it counts as that file so the launcher never redownloads Yeti.big.
 fn patched_equals(file: &Path, path: &str, sha: &str, patches: &[SlotPatch]) -> bool {
     let mut active: Vec<(u64, &[u8])> = Vec::new();
     for p in patches.iter().filter(|p| p.path == path) {
@@ -1172,8 +1075,6 @@ fn patched_equals(file: &Path, path: &str, sha: &str, patches: &[SlotPatch]) -> 
     ok
 }
 
-/// Writes one patch's new bytes (on) or original bytes (off) when the file holds the other ones; anything else is
-/// left alone and logged. Returns true when it wrote.
 fn apply_slot(file: &Path, p: &SlotPatch, on: bool) -> bool {
     let (to, what) = match (slot_state(file, p), on) {
         (SlotState::Original, true) => (&p.new, "class buttons put in"),
@@ -1182,7 +1083,7 @@ fn apply_slot(file: &Path, p: &SlotPatch, on: bool) -> bool {
             log(&format!("class buttons: {} left alone: {}", p.path, why));
             return false;
         }
-        _ => return false, // already as wanted
+        _ => return false,
     };
     let r = std::fs::OpenOptions::new().write(true).open(file).and_then(|mut f| {
         f.seek(SeekFrom::Start(p.offset))?;
@@ -1201,8 +1102,6 @@ fn apply_slot(file: &Path, p: &SlotPatch, on: bool) -> bool {
     }
 }
 
-/// Makes the game folder match the choice, and keeps the vault check's record of each file it wrote (.grp-files:
-/// "size|modified|sha"), so the next start does not hash the 2.7 GB again.
 fn set_class_buttons(game_dir: &Path, patches: &[SlotPatch], on: bool) {
     let cache_file = game_dir.join(".grp-files");
     for p in patches {
@@ -1225,22 +1124,16 @@ fn set_class_buttons(game_dir: &Path, patches: &[SlotPatch], on: bool) {
     }
 }
 
-// ---- client improvements ----
-
-/// "Mejoras del cliente" switched on: our version.dll in the game folder, set by grp-client.ini next to it (more
-/// display modes in Options > Video, a frame cap other than 60, unlocked mouse per-frame cap, custom hipfire FOV,
-/// focal-length ADS scaling, ADS/scope sensitivity multipliers, and a key for each mouse side button). Switched off, neither file is there and the game
-/// is the original.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClientMods {
-    pub max_fps: Option<u32>,    // None: the monitor's refresh rate (the DLL clamps it to 60-240)
-    pub fov: Option<u32>,        // None: stock (~79.3 deg horizontal at 16:9); Some(70..=110)
-    pub focal_length: bool,      // false: stock ADS curve; true: tan(cur_vfov/2) / tan(hip_vfov/2)
-    pub replay_ui: bool,         // the replay viewer (bar, cameras, scoreboard): ReplayUi=1 or 0
-    pub ads_mult: Option<f32>,   // None: 1.0x; Some(0.1..=3.0)
-    pub scope_mult: Option<f32>, // None: 1.0x; Some(0.1..=3.0)
-    pub side_keys: [String; 2],  // the key each mouse side button presses, as the DLL names it; empty: none
-    pub telemetry: bool,         // the DLL's usage data (telemetry.rs): Telemetry=1 or 0; set from settings.txt at the start
+    pub max_fps: Option<u32>,
+    pub fov: Option<u32>,
+    pub focal_length: bool,
+    pub replay_ui: bool,
+    pub ads_mult: Option<f32>,
+    pub scope_mult: Option<f32>,
+    pub side_keys: [String; 2],
+    pub telemetry: bool,
 }
 
 const CLIENT_DLL: &str = "version.dll";
@@ -1262,9 +1155,6 @@ fn parse_mult(s: &str) -> Option<f32> {
     Some(v.clamp(0.1, 3.0))
 }
 
-/// A key name the DLL's SideButton1= / SideButton2= take (the game's KeyMappingsPC.ini names without "Key_": one letter
-/// or digit, F1-F12, Numpad0-9, and the named keys below), or empty for anything else: the DLL reads an unknown name
-/// as no key, and the name goes into an ini file, so only these get there.
 pub fn parse_side_key(s: &str) -> String {
     const NAMED: [&str; 18] = [
         "Insert", "Delete", "Home", "End", "Prior", "Next", "Capital", "Grave", "Minus", "Equals", "LBracket", "RBracket",
@@ -1287,8 +1177,6 @@ pub fn parse_side_key(s: &str) -> String {
     NAMED.iter().find(|n| n.eq_ignore_ascii_case(s)).map(|n| n.to_string()).unwrap_or_default()
 }
 
-/// The player's choice: on or off, plus frame cap, hipfire FOV, focal-length ADS scaling, ADS/scope multipliers, and
-/// the key of each mouse side button.
 pub fn client_mods(on: bool, max_fps: &str, fov: &str, focal_length: bool, replay_ui: bool, ads_mult: &str, scope_mult: &str, side_keys: [&str; 2]) -> Option<ClientMods> {
     on.then(|| ClientMods {
         max_fps: max_fps.trim().parse().ok(),
@@ -1324,17 +1212,12 @@ fn format_client_ini(m: &ClientMods, old: &str) -> String {
     merge_client_ini(old, &managed)
 }
 
-/// Sets the launcher's keys in `[Client]` of an existing grp-client.ini and keeps everything else as it was: the
-/// player's own keys (the DLL reads more than the launcher writes), comments and other sections. Key names match
-/// ignoring case, like GetPrivateProfileString; a managed key keeps its place (a repeat is dropped) and the ones that
-/// were missing go at the end of `[Client]`. Lines come out CRLF-terminated.
 fn merge_client_ini(old: &str, managed: &[(&str, String)]) -> String {
     let lines: Vec<&str> = old.lines().collect();
     let mut out: Vec<String> = Vec::new();
     let mut done = vec![false; managed.len()];
     let mut in_client = false;
     let mut seen_client = false;
-    // Adds the managed keys not yet written, right after the last non-blank line of the section being closed.
     fn flush(out: &mut Vec<String>, managed: &[(&str, String)], done: &mut [bool]) {
         let mut at = out.len();
         while at > 0 && out[at - 1].trim().is_empty() {
@@ -1380,9 +1263,6 @@ fn merge_client_ini(old: &str, managed: &[(&str, String)]) -> String {
     out.iter().map(|l| format!("{}\r\n", l)).collect()
 }
 
-/// Brings a DLL in the game folder up to the one published next to the vault: client/<name>.txt holds
-/// "<sha256> <size>" of client/<name>.dll (version.txt for version.dll, d3d9.txt for d3d9.dll). The file only ever
-/// lands whole and checked (see download).
 fn fetch_client_dll(vault_key: &str, dll: &Path) -> Result<(), String> {
     let name = dll.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let listing = format!("{}.txt", name.trim_end_matches(".dll"));
@@ -1401,8 +1281,6 @@ fn fetch_client_dll(vault_key: &str, dll: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes the game folder match the choice. On: the DLL (fetched when the sign-in gave a vault key) and its settings.
-/// Off: removes both. A failed download is logged and the game starts anyway, with the DLL it had or none.
 fn set_client_mods(vault_key: Option<&str>, game_dir: &Path, mods: Option<ClientMods>, progress: &dyn Fn(&str, f64)) {
     let (dll, ini) = (game_dir.join(CLIENT_DLL), game_dir.join(CLIENT_INI));
     let Some(m) = mods else {
@@ -1432,7 +1310,6 @@ fn set_client_mods(vault_key: Option<&str>, game_dir: &Path, mods: Option<Client
     ));
 }
 
-/// Deletes files the launcher put in the game folder; one that is already gone is fine.
 fn remove_files(why: &str, files: &[PathBuf]) {
     for f in files {
         match std::fs::remove_file(f) {
@@ -1443,23 +1320,12 @@ fn remove_files(why: &str, files: &[PathBuf]) {
     }
 }
 
-// ---- Vulkan through DXVK ----
-//
-// "Vulkan (DXVK)" on Windows: DXVK's 32-bit d3d9.dll in the game folder, next to our version.dll, so the game draws
-// through Vulkan as it does under Proton on Linux. It is placed only when the Vulkan check passes, and a game that
-// never showed a frame with it turns the option off. On Linux nothing is placed: Proton puts its own DXVK in the
-// prefix, and the launcher only logs which d3d9.dll the game ran with.
-
-/// Published next to the vault as client/d3d9.dll with client/d3d9.txt (see fetch_client_dll).
 #[cfg(windows)]
 const DXVK_DLL: &str = "d3d9.dll";
-/// DXVK's zlib licence, written next to its DLL.
 #[cfg(windows)]
 const DXVK_LICENSE: &str = "DXVK-LICENSE.txt";
-/// DXVK's own log, which it writes in the game's working directory (the game folder).
 #[cfg(windows)]
 const DXVK_LOG: &str = "GhostReconPhantoms_d3d9.log";
-/// What DXVK logs each time it makes a swapchain, that is, once it is about to show frames.
 #[cfg(any(windows, test))]
 const DXVK_PRESENTING: &str = "Presenter: Actual swapchain properties";
 
@@ -1468,11 +1334,8 @@ fn dxvk_files(game_dir: &Path) -> [PathBuf; 3] {
     [game_dir.join(DXVK_DLL), game_dir.join(format!("{}.part", DXVK_DLL)), game_dir.join(DXVK_LICENSE)]
 }
 
-/// Makes the game folder match the choice. On, with a Vulkan device DXVK accepts: its d3d9.dll (fetched when the
-/// sign-in gave a vault key) and licence. Otherwise neither is there and the game uses Direct3D 9 as published.
 #[cfg(windows)]
 fn set_dxvk(vault_key: Option<&str>, game_dir: &Path, on: bool, progress: &dyn Fn(&str, f64)) {
-    // A d3d9.dll that is not DXVK is the player's own (ReShade or the like): never overwritten nor removed.
     let dll = game_dir.join(DXVK_DLL);
     if dll.is_file() && !is_dxvk_file(&dll) {
         log(&format!("{} is not DXVK (the player's own?): left as it is, the launcher does not place DXVK", dll.display()));
@@ -1506,9 +1369,6 @@ fn set_dxvk(vault_key: Option<&str>, game_dir: &Path, on: bool, progress: &dyn F
     }
 }
 
-/// Whether DXVK can run here, decided out of this process: a broken driver or Vulkan layer can crash or hang the
-/// process that loads it, so `GRPLauncher.exe --vulkan-check` (vulkan_probe) does it and this waits up to 20 s.
-/// Also needs the 32-bit Vulkan loader the game will load. GRP_VULKAN_CHECK=pass|fail decides instead (tests).
 #[cfg(windows)]
 fn vulkan_ready() -> Result<String, String> {
     match std::env::var("GRP_VULKAN_CHECK").as_deref() {
@@ -1552,10 +1412,8 @@ fn vulkan_ready() -> Result<String, String> {
     }
 }
 
-/// Vulkan 1.3, the version DXVK asks of the driver (DxvkVulkanApiVersion).
 #[cfg(any(windows, test))]
 const VK_API_1_3: u32 = (1 << 22) | (3 << 12);
-/// The device extensions DXVK 3.1.1 refuses to run without (featureRequired in dxvk_device_info.cpp).
 #[cfg(any(windows, test))]
 const DXVK_EXTENSIONS: [&str; 6] =
     ["VK_KHR_swapchain", "VK_EXT_robustness2", "VK_KHR_maintenance5", "VK_KHR_maintenance6", "VK_KHR_load_store_op_none", "VK_EXT_depth_clip_enable"];
@@ -1567,7 +1425,6 @@ fn vk_version(v: u32) -> String {
     format!("{}.{}.{}", (v >> 22) & 0x7f, (v >> 12) & 0x3ff, v & 0xfff)
 }
 
-/// Why DXVK would skip a Vulkan device, as DXVK's own device filter decides; None when it would use it.
 #[cfg(any(windows, test))]
 fn dxvk_device_problem(api_version: u32, device_type: i32, extensions: &[String]) -> Option<String> {
     if device_type == VK_DEVICE_TYPE_CPU {
@@ -1580,14 +1437,12 @@ fn dxvk_device_problem(api_version: u32, device_type: i32, extensions: &[String]
     (!missing.is_empty()).then(|| format!("no {}", missing.join(", ")))
 }
 
-/// What `GRPLauncher.exe --vulkan-check` runs: the first Vulkan device DXVK would use ("<name> (Vulkan x.y.z)"), or
-/// why there is none (no driver, an old loader, each device and why DXVK would skip it).
 #[cfg(windows)]
 pub fn vulkan_probe() -> Result<String, String> {
     use std::ffi::{c_char, c_void, CStr};
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    type Handle = *mut c_void; // VkInstance, VkPhysicalDevice
+    type Handle = *mut c_void;
     #[repr(C)]
     struct AppInfo {
         s_type: i32,
@@ -1619,7 +1474,6 @@ pub fn vulkan_probe() -> Result<String, String> {
     type CreateInstance = unsafe extern "system" fn(*const InstanceInfo, *const c_void, *mut Handle) -> i32;
     type DestroyInstance = unsafe extern "system" fn(Handle, *const c_void);
     type EnumeratePhysicalDevices = unsafe extern "system" fn(Handle, *mut u32, *mut Handle) -> i32;
-    // VkPhysicalDeviceProperties is 824 bytes: apiVersion at 0, deviceType at 16, deviceName (256) at 20
     type GetPhysicalDeviceProperties = unsafe extern "system" fn(Handle, *mut u64);
     type EnumerateDeviceExtensionProperties = unsafe extern "system" fn(Handle, *const c_char, *mut u32, *mut ExtensionProperties) -> i32;
 
@@ -1692,8 +1546,6 @@ pub fn vulkan_probe() -> Result<String, String> {
     }
 }
 
-/// After the game ran with DXVK: None when DXVK got to show frames, otherwise why the start is taken as failed (its
-/// first error line, or no log at all: the DLL never loaded or the game ended before drawing anything).
 #[cfg(any(windows, test))]
 fn dxvk_failure(dxvk_log: Option<&str>) -> Option<String> {
     let Some(text) = dxvk_log else { return Some("DXVK wrote no log".into()) };
@@ -1710,8 +1562,6 @@ para usar DirectX 9. Pulsa Jugar de nuevo.";
 const DXVK_FAILED_EN: &str = "The game failed to launch with Vulkan (DXVK) on this PC. “Vulkan (DXVK)” has been turned off in \
 Settings so it will use DirectX 9 instead. Press Play again.";
 
-/// Which d3d9.dll Proton put in the prefix for the 32-bit game: DXVK (Vulkan), as expected, or Wine's own WineD3D
-/// (PROTON_USE_WINED3D, or a broken prefix).
 #[cfg(not(windows))]
 fn prefix_d3d9(prefix: &Path) -> String {
     let file = prefix.join("drive_c").join("windows").join("syswow64").join("d3d9.dll");
@@ -1720,7 +1570,6 @@ fn prefix_d3d9(prefix: &Path) -> String {
     format!("{} ({}){}", kind, file.display(), wined3d)
 }
 
-/// Whether a d3d9.dll on disk is DXVK's (an unreadable one is not).
 #[cfg(windows)]
 fn is_dxvk_file(dll: &Path) -> bool {
     std::fs::read(dll).map(|b| d3d9_kind(&b) == D3D9_DXVK).unwrap_or(false)
@@ -1739,23 +1588,19 @@ fn d3d9_kind(dll: &[u8]) -> &'static str {
     }
 }
 
-// ---- the game ----
-
 pub struct PlayOptions {
     pub sync: bool,
-    pub width: u32,  // 0: leave the game's resolution as it is
+    pub width: u32,
     pub height: u32,
     pub windowed: bool,
-    pub mouse_sens: Option<f32>,    // None: leave MouseSensitivity in KeyMappingsPC.ini as it is
-    pub client: Option<ClientMods>, // None: client improvements off
+    pub mouse_sens: Option<f32>,
+    pub client: Option<ClientMods>,
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub dxvk: bool,                 // "Vulkan (DXVK)"; Windows only, Linux always has Proton's
-    pub class_buttons: bool,        // "Botones de clase": the edited deployment screen in Yeti.big
-    pub run: bool,                  // false: everything but starting the game (--prepare-only)
+    pub dxvk: bool,
+    pub class_buttons: bool,
+    pub run: bool,
 }
 
-/// Parses an exact GRP MouseSensitivity value (accepts dot or comma decimals). Empty or non-positive leaves the
-/// game's own setting untouched; positive values are clamped to [0.001, 10.0].
 pub fn parse_mouse_sens(s: &str) -> Option<f32> {
     let v = s.trim().replace(',', ".").parse::<f32>().ok()?;
     if !v.is_finite() || v <= 0.0 {
@@ -1786,8 +1631,6 @@ fn patch_mouse_sensitivity(text: &str, sens: f32) -> String {
     lines.join("\r\n") + "\r\n"
 }
 
-/// The game reads exact MouseSensitivity from [Parameter] in KeyMappingsPC.ini (and keeps off-grid values outside its
-/// 0.05 slider steps until the player drags the slider). Works with or without the client DLL.
 fn set_mouse_sensitivity(game_dir: &Path, sens: Option<f32>) {
     let Some(v) = sens else { return };
     let file = game_dir.join("KeyMappingsPC.ini");
@@ -1799,8 +1642,6 @@ fn set_mouse_sensitivity(game_dir: &Path, sens: Option<f32>) {
     log(&format!("mouse sensitivity {:.6}", v));
 }
 
-/// The game reads its resolution from GraphicSettings.ini in its folder (DisplayWidth, DisplayHeight, Windowed).
-/// Any size works there, also above the 1920x1200 its own options screen offers.
 fn set_resolution(game_dir: &Path, o: &PlayOptions) {
     if o.width == 0 || o.height == 0 {
         return;
@@ -1810,8 +1651,6 @@ fn set_resolution(game_dir: &Path, o: &PlayOptions) {
         Ok(t) => t,
         Err(_) => return,
     };
-    // On Linux the game runs under Wine on XWayland, where exclusive fullscreen leaves the mouse off from what is drawn:
-    // a window the size of the screen looks the same and the clicks land where they should.
     let o = &PlayOptions { windowed: o.windowed || cfg!(target_os = "linux"), client: o.client.clone(), ..*o };
     let mut seen = [false; 3];
     let mut lines: Vec<String> = text
@@ -1845,9 +1684,6 @@ fn set_resolution(game_dir: &Path, o: &PlayOptions) {
     log(&format!("resolution {}x{}{}", o.width, o.height, if o.windowed { " windowed" } else { "" }));
 }
 
-/// Signs in, brings the game folder up to date and runs the game until it exits.
-/// With an empty password, the session this launcher keeps for that name (see resume_kept); with a password and
-/// remember, a new kept session; with a password and no remember, none (a kept one is signed out).
 pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &PlayOptions, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
     progress(tr("Iniciando sesión...", "Signing in..."), -1.0);
     let owned: Vec<String> = if password.is_empty() {
@@ -1869,21 +1705,19 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
         remember_session(&a[1], &a[2]);
         if remember && a.len() >= 5 {
             if kept().is_some_and(|(n, _)| !n.eq_ignore_ascii_case(&a[1])) {
-                sign_out_quietly();   // another account was kept here
+                sign_out_quietly();
             }
             save_kept(&a[1], &a[4]);
         } else if kept_for(&a[1]).is_some() {
-            sign_out_quietly();   // this account, signed in without "keep me signed in"
+            sign_out_quietly();
         }
         a
     };
-    // the vault key: "-" when the server has none (it stands in so the remember key stays the fifth field)
     let mut a: Vec<&str> = owned.iter().map(String::as_str).collect();
     a.truncate(4);
     if a.len() == 4 && a[3] == "-" {
         a.truncate(3);
     }
-    // the crash reports and usage data of earlier runs not sent yet (crash.rs, telemetry.rs), while the game gets ready
     crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
     crate::telemetry::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(8), Some(std::time::SystemTime::now()));
     let class_patches = if o.sync && a.len() >= 4 { fetch_slot_patches_from(a[3], "ui.txt") } else { Vec::new() };
@@ -1911,19 +1745,14 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
         return Ok(());
     }
     let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), progress, playing);
-    // a report the game wrote as it closed: a few seconds for the crash reporter to finish writing it
     crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
     crate::telemetry::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5), None);
     r
 }
 
-/// The 32-bit DirectX 9 DLLs of the June 2010 runtime that the game needs and Windows 10 and 11 do not ship.
-/// Wine and Proton prefixes carry their own, so under Wine they are always there.
 #[cfg(windows)]
 const DX_DLLS: [&str; 2] = ["d3dx9_43.dll", "xinput1_3.dll"];
 
-/// Where 32-bit system DLLs live: SysWOW64 on 64-bit Windows, System32 on 32-bit. GRP_DX_CHECK names another folder
-/// to look in instead (tests: an empty folder makes the launcher install DirectX again).
 #[cfg(windows)]
 fn dx_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("GRP_DX_CHECK") {
@@ -1943,8 +1772,6 @@ fn windows_dir() -> PathBuf {
     std::env::var_os("WINDIR").or_else(|| std::env::var_os("SystemRoot")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
 }
 
-/// Installs the DirectX 9 runtime from the game folder's DXRedist when one of DX_DLLS is missing: DXSETUP.exe /silent,
-/// elevated (one UAC prompt), waited for. A run that succeeded is not repeated while the launcher stays open.
 #[cfg(windows)]
 fn ensure_directx(game_dir: &Path, progress: &dyn Fn(&str, f64)) -> Result<(), String> {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1982,8 +1809,6 @@ fn ensure_directx(game_dir: &Path, progress: &dyn Fn(&str, f64)) -> Result<(), S
     }
 }
 
-/// Runs a program as administrator and waits for it: its exit code, or the Windows error when it did not start
-/// (ERROR_CANCELLED: the UAC prompt was declined).
 #[cfg(windows)]
 fn run_elevated(exe: &Path, args: &str) -> Result<u32, u32> {
     use std::os::windows::ffi::OsStrExt;
@@ -2019,9 +1844,6 @@ fn run_elevated(exe: &Path, args: &str) -> Result<u32, u32> {
     }
 }
 
-/// The tunnel (issue #34, step 1): with tunnel=1 in launcher.ini the game is told its servers are at 127.0.0.1, where
-/// a relay of this launcher carries its UDP to the server relay on the VPS (GRPLauncher/tunnel). None when it is off
-/// or the server relay does not answer: then the game goes straight to the server, as without it.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn start_tunnel(account: &str) -> Option<grp_tunnel::client::ClientRelay> {
     let c = config();
@@ -2055,21 +1877,19 @@ fn start_tunnel(account: &str) -> Option<grp_tunnel::client::ClientRelay> {
     }
 }
 
-/// Runs the game with the session already made ("<name>.<token>") and waits for it to exit.
 #[cfg(windows)]
 pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
     ensure_directx(game_dir, progress)?;
     let dxvk = is_dxvk_file(&game_dir.join(DXVK_DLL));
     let dxvk_log = game_dir.join(DXVK_LOG);
     if dxvk {
-        let _ = std::fs::remove_file(&dxvk_log); // only this run's log counts
+        let _ = std::fs::remove_file(&dxvk_log);
     }
     crate::pipe::start(session.to_string());
     std::thread::sleep(Duration::from_millis(500));
     progress(tr("Iniciando el juego...", "Launching the game..."), -1.0);
     let c = config();
     let (hist_user, hist_token) = session.split_once('.').unwrap_or((session, ""));
-    // Kept until the game exits; dropping it says goodbye to the server relay.
     let tunnel = start_tunnel(hist_user);
     let (sandbox, lobby_port) = match &tunnel {
         Some(t) => ("127.0.0.1".to_string(), t.local_port(c.port).unwrap_or(c.port)),
@@ -2085,11 +1905,6 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
     if !hist_user.is_empty() && !hist_token.is_empty() {
         cmd.env("GRP_HISTORY_URL", base_url()).env("GRP_HISTORY_USER", hist_user).env("GRP_HISTORY_TOKEN", hist_token);
     }
-    // The game sends to the match server from UDP port 3074 when that port is free, and from another one when it is
-    // taken. Two players whose games both came from 3074 could not be in one match: the second left at the start
-    // with "Lost connection to game server" 97D60006 (26-nov, every case on the server; the only player that never
-    // failed came from another port). Holding 3074 here while the game runs makes it take another port.
-    // GRP_KEEP_3074 set: not held, as before.
     let _port_hold = if std::env::var_os("GRP_KEEP_3074").is_some() { None } else {
         match std::net::UdpSocket::bind(("0.0.0.0", 3074)) {
             Ok(sock) => { log("UDP 3074 held while the game runs: it takes another port"); Some(sock) }
@@ -2120,16 +1935,11 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
     Ok(())
 }
 
-/// Linux: the game is a Windows program and talks to its launcher over a Windows pipe, so the last step runs
-/// inside Wine: umu-run starts the Windows build of this launcher with the session ("--session"), and that one
-/// answers the pipe and starts the game. The Windows build is fetched from the server next to this program.
 #[cfg(not(windows))]
 pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
     progress(tr("Preparando Proton...", "Preparing Proton..."), -1.0);
     let helper = share_dir().join("GRPLauncher.exe");
     let _ = std::fs::create_dir_all(share_dir());
-    // The helper is the Windows launcher the server publishes: the one its signed version.txt names, checked after
-    // the download and before it runs. Without that list (no network) the helper already here is used as it is.
     let no_helper = |e: String| format!("{}: {}", tr("No se pudo descargar el componente de Windows", "Could not download the Windows helper"), e);
     match get_list(&format!("{}/", base_url()), "launcher/version.txt", 10) {
         Ok(published) => {
@@ -2155,7 +1965,7 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
     }
     let ini = exe_dir().join("launcher.ini");
     if ini.is_file() {
-        let _ = std::fs::copy(&ini, share_dir().join("launcher.ini")); // the helper reads the same server settings
+        let _ = std::fs::copy(&ini, share_dir().join("launcher.ini"));
     }
     let c = config();
     let prefix = if c.prefix.is_empty() { share_dir().join("prefix") } else { PathBuf::from(&c.prefix) };
@@ -2166,7 +1976,6 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
     cmd.env("WINEPREFIX", &prefix)
         .env("GAMEID", "umu-default")
         .env("PROTONPATH", &c.proton)
-        // as on Windows: a version.dll in the game folder (ours, with client improvements on) wins over Wine's own
         .env("WINEDLLOVERRIDES", "version=n,b")
         .arg(&helper)
         .arg("--session")
@@ -2194,8 +2003,6 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
     Ok(())
 }
 
-/// Hyprland tiles the game's window under its bar. Each new game window is made fullscreen there once, so the player
-/// can still take it out of fullscreen. The game itself stays windowed (see set_resolution).
 #[cfg(not(windows))]
 fn fullscreen_on_hyprland(running: &std::sync::atomic::AtomicBool) {
     let hyprctl = |args: &[&str]| std::process::Command::new("hyprctl").args(args).output().ok();
@@ -2209,7 +2016,6 @@ fn fullscreen_on_hyprland(running: &std::sync::atomic::AtomicBool) {
             if !seen.insert(address.to_string()) || c["fullscreen"] != 0 {
                 continue;
             }
-            // Hyprland with the Lua config takes Lua dispatchers; older versions the classic form
             let lua = format!("hl.dsp.window.fullscreen({{ mode = \"fullscreen\", action = \"set\", window = \"address:{}\" }})", address);
             let classic = format!("dispatch focuswindow address:{}; dispatch fullscreenstate 2 2", address);
             let ok = |o: Option<std::process::Output>| o.map(|o| o.status.success()).unwrap_or(false);
@@ -2235,7 +2041,6 @@ mod tests {
         (dir, p)
     }
 
-    // Made with tools/sign.sh and a key made for this test: the launcher must read what that script writes.
     const TEST_KEY: &str = "f455a99c0820637797bdd6a348cfba01e963919cf01336895b8811f030f7c8be";
     const TEST_SIG: &str = "720d7df2fec26f48b2342aebe031299669eaaceb14060f869ab2fffe381de84d5f84834b03739e96e4b1da44088e6ea9c7a069ea5f59a9dbcdf6c69cad203209";
 
@@ -2272,8 +2077,7 @@ mod tests {
         assert_eq!(slot_state(&file, &p), SlotState::Original);
         assert!(apply_slot(&file, &p, true));
         assert_eq!(slot_state(&file, &p), SlotState::Patched);
-        assert!(!apply_slot(&file, &p, true)); // a second time: nothing to do
-        // the vault's check counts it as the original file
+        assert!(!apply_slot(&file, &p, true));
         assert!(patched_equals(&file, "Yeti.big", &before, std::slice::from_ref(&p)));
         assert!(!patched_equals(&file, "Yeti.big", &"0".repeat(64), std::slice::from_ref(&p)));
         assert!(apply_slot(&file, &p, false));
@@ -2377,7 +2181,6 @@ mod tests {
             "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nMaxFps=144\r\nReplayToggle=F5\r\nReplayUi=0\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nTelemetry=1\r\n\r\n[Tail]\r\nx=y\r\n"
         );
         assert_eq!(format_client_ini(&m, &new), new, "a second pass changes nothing");
-        // LF-only input comes out CRLF; a file with no [Client] gets one at the end.
         let lf = format_client_ini(&m, "[Other]\nz=1\n");
         assert!(lf.starts_with("[Other]\r\nz=1\r\n[Client]\r\nMaxFps=144\r\n") && !lf.replace("\r\n", "").contains('\n'));
         assert_eq!(format_client_ini(&m, ""), format_client_ini(&m, "\r\n"));
@@ -2454,7 +2257,6 @@ mod tests {
         let key = publisher.verifying_key().to_bytes();
         let sign = |who: &SigningKey, name: &str| hex::encode(who.sign(format!("{}\n{}", name, list).as_bytes()).to_bytes());
 
-        // answers until the test is over: the list, its signature (or 404 when there is none) and the program
         let serve = |sig: Option<String>| -> String {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
@@ -2484,11 +2286,9 @@ mod tests {
         let update = |base: &str| self_update_at(base, Some(&key), &exe, 22, "version-linux.txt", "GRPLauncher-linux", &[]);
         let untouched = || std::fs::read(&exe).unwrap() == b"#!/bin/sh\necho old\n";
 
-        // no signature, somebody else's signature, the signature of the same list in another place: no update
         assert!(!update(&serve(None)) && untouched());
         assert!(!update(&serve(Some(sign(&SigningKey::from_bytes(&[8u8; 32]), "launcher/version-linux.txt")))) && untouched());
         assert!(!update(&serve(Some(sign(&publisher, "launcher/version.txt")))) && untouched());
-        // the publisher's: updated
         assert!(update(&serve(Some(sign(&publisher, "launcher/version-linux.txt")))));
         assert_eq!(std::fs::read(&exe).unwrap(), payload);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2533,19 +2333,16 @@ mod tests {
             (base, handle)
         };
 
-        // 1. Same version -> no update
         let (base, h) = serve(format!("22 {}\n", good_sha), payload.clone(), 1);
         assert!(!self_update_at(&base, None, &exe, 22, "version-linux.txt", "GRPLauncher-linux", &[]));
         h.join().unwrap();
 
-        // 2. Bad hash -> rejected, original file kept, .new removed
         let (base, h) = serve("23 deadbeef\n".into(), payload.clone(), 2);
         assert!(!self_update_at(&base, None, &exe, 22, "version-linux.txt", "GRPLauncher-linux", &[]));
         h.join().unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"#!/bin/sh\necho old\n");
         assert!(!dir.join("GRPLauncher.new").exists());
 
-        // 3. Valid newer version -> downloads, sets +x, swaps exe/.old, and spawns with args
         let (base, h) = serve(format!("23 {}\n", good_sha), payload.clone(), 2);
         assert!(self_update_at(&base, None, &exe, 22, "version-linux.txt", "GRPLauncher-linux", &["updated-ok".into()]));
         h.join().unwrap();
@@ -2588,16 +2385,15 @@ mod tests {
         let (vault, entries) = parse_manifest(&manifest);
         assert_eq!(vault, "1764000000");
         assert_eq!(entries.len(), 4);
-        assert!(entries[0].blocks.is_none()); // 'd' entries ignore block lines
+        assert!(entries[0].blocks.is_none());
         assert_eq!(
             entries[1].blocks,
             Some(BlockList { block_size: 4096, hashes: vec![h0.clone(), h1.clone(), h2.clone()] })
         );
-        assert!(entries[2].blocks.is_none()); // wrong block count rejected
-        assert!(entries[3].blocks.is_none()); // invalid hex rejected
+        assert!(entries[2].blocks.is_none());
+        assert!(entries[3].blocks.is_none());
     }
 
-    /// Minimal HTTP/1.1 test server that serves manifest.txt, manifest.txt.sig, and files/<name> with Range support.
     fn serve_vault(
         manifest: String,
         sig: Option<String>,
@@ -2674,11 +2470,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let bsz = 1024u64;
-        // Original 8 blocks (8192 bytes); new version changes block 0 (index) and appends 1.5 blocks at the end (9728 bytes).
         let old_data: Vec<u8> = (0..8192usize).map(|i| ((i * 31 + 7) % 251) as u8).collect();
         let mut new_data = old_data.clone();
-        new_data[16] ^= 0xFF; // index header block 0 changed
-        new_data.extend((0..1536usize).map(|i| ((i * 13 + 3) % 241) as u8)); // appended data: blocks 8 & 9
+        new_data[16] ^= 0xFF;
+        new_data.extend((0..1536usize).map(|i| ((i * 13 + 3) % 241) as u8));
 
         let local_file = dir.join("Yeti.big");
         std::fs::write(&local_file, &old_data).unwrap();
@@ -2701,14 +2496,12 @@ mod tests {
         assert_eq!(std::fs::read(&local_file).unwrap(), new_data);
         assert!(!dir.join("Yeti.big.delta.part").exists());
 
-        // Only 2 Range requests should have been made: block 0 (0..1023) and coalesced blocks 8..9 (8192..9727).
         let log = reqs.lock().unwrap();
         let file_reqs: Vec<&String> = log.iter().filter(|r| r.contains("/files/Yeti.big")).collect();
         assert_eq!(file_reqs.len(), 2, "expected 2 coalesced Range requests, got {:?}", file_reqs);
         assert!(file_reqs[0].contains("bytes=0-1023"), "{:?}", file_reqs);
         assert!(file_reqs[1].contains("bytes=8192-9727"), "{:?}", file_reqs);
 
-        // Second sync is a complete cache/hash hit with zero file requests.
         let before = log.len();
         drop(log);
         sync_game_at(&base, Some(&pubkey), &dir, &[], &|_, _| {}).unwrap();
@@ -2730,7 +2523,7 @@ mod tests {
         let bsz = 1024u64;
         let old_data: Vec<u8> = (0..4096usize).map(|i| (i % 199) as u8).collect();
         let mut new_data = old_data.clone();
-        new_data[3072] ^= 0x55; // change block 3 only
+        new_data[3072] ^= 0x55;
 
         let local_file = dir.join("Yeti.big");
         std::fs::write(&local_file, &old_data).unwrap();

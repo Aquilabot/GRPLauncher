@@ -1,10 +1,6 @@
-// The launcher window. The work happens in the Rust side (commands get_state, get_notes, get_history, mark_notes_seen,
-// play, pick_folder, reset_password, set_lang, open_link); this file collects what the player typed, shows the progress
-// events and draws the two diagrams (the terrain of the home view, the view cone of the settings).
 const $ = (id) => document.getElementById(id);
 const tauri = window.__TAURI__;
 const PREVIEW = { version: 0, name: '', gamedir: 'C:\\Users\\tu\\AppData\\Local\\GRP\\Ghost Recon Phantoms', resolution: 'auto', windowed: false, mousesens: '', clientmods: true, maxfps: '', fov: '', focallength: false, replayui: true, adsmult: '', scopemult: '', sidebutton1: '', sidebutton2: '', dxvk: true, classbuttons: true, server: '56.127.0.17', lang: '', remember: true, keptname: '', telemetry: true };
-// Outside the launcher (the page opened in a browser, to look at it): the state above and three notes of the real log.
 const PREVIEW_NOTES = { seen: 25, notes: [
   { id: 26, date: '2026-11-23', tag: 'servidor', title: 'Bots más naturales', items: ['Los bots se mueven más como un jugador: corren y esprintan a velocidad de jugador, trepan y caen en vez de cambiar de altura de golpe.', 'Ya no se meten dentro de los muros ni se quedan quietos cuando les disparan.'] },
   { id: 25, date: '2026-11-23', tag: 'juego', title: 'Cajas sorpresa y control del ratón', items: ['Ya funcionan las cajas sorpresa (Mystery Boxes) en la tienda.', 'Campo de visión configurable de 70° a 110° y multiplicadores propios para apuntar.'] },
@@ -35,7 +31,6 @@ const invoke = tauri ? tauri.core.invoke : async (cmd, args) => (
 );
 const listen = tauri ? tauri.event.listen : async () => {};
 
-// ---- the two languages. Spanish is the server's home language; English for everybody else.
 const TEXT = {
   es: {
     'nav.label': 'Secciones', 'nav.home': 'Inicio', 'nav.history': 'Historial', 'nav.settings': 'Ajustes', 'lang.label': 'Idioma',
@@ -140,7 +135,7 @@ const t = (key, vars) => {
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, v);
   return s;
 };
-const fresh = []; // what to write again when the language changes
+const fresh = [];
 function applyLang(next) {
   lang = TEXT[next] ? next : 'es';
   document.documentElement.lang = lang;
@@ -156,7 +151,6 @@ for (const b of document.querySelectorAll('.lang button')) b.addEventListener('c
   invoke('set_lang', { lang }).catch(() => {});
 });
 
-// ---- the views of the left field
 const VIEWS = [
   ['home', 'tabHome', 'viewHome'],
   ['history', 'tabHistory', 'viewHistory'],
@@ -180,7 +174,6 @@ for (const [id, tabId] of VIEWS) {
   });
 }
 
-// ---- the terrain of the home view: rows of a height field, far to near, each hiding what lies behind it
 const SERVER_AT = { u: 0.4, v: 0.42 };
 function height(u, v) {
   const peak = Math.exp(-(((u - SERVER_AT.u) ** 2) / 0.016 + ((v - SERVER_AT.v) ** 2) / 0.07));
@@ -218,7 +211,6 @@ function drawTerrain() {
   $('serverTag').style.top = `${(y - 41).toFixed(1)}px`;
 }
 
-// The screen's own resolution, in real pixels (the page sees scaled ones on high-DPI screens).
 const screenW = Math.round(window.screen.width * window.devicePixelRatio);
 const screenH = Math.round(window.screen.height * window.devicePixelRatio);
 const COMMON = [[1280, 720], [1366, 768], [1600, 900], [1920, 1080], [1920, 1200], [2560, 1080], [2560, 1440], [3440, 1440], [3840, 2160]];
@@ -235,7 +227,6 @@ function fillResolutions(saved) {
   sel.value = saved || 'auto';
 }
 
-// Exact MouseSensitivity converter: GRP turns MouseSensitivity / 200 radians per mouse count (no acceleration).
 const GRP_DEG_PER_SENS = 180 / (200 * Math.PI);
 const GAME_YAW = {
   thefinals: { game: 'The Finals', placeholder: '37', yaw: 0.001 },
@@ -309,7 +300,6 @@ for (const id of ['sensInput', 'sensDpi']) $(id).addEventListener('keydown', (ev
 $('sensApply').addEventListener('click', applySensCalc);
 fresh.push(() => { showSensCalc(!$('sensCalc').hidden); updateSensCalc(); });
 
-// "Mejoras del cliente": our version.dll and its frame cap, FOV, and ADS sensitivity settings.
 function fillMaxFps(saved) {
   const sel = $('maxfps');
   const auto = new Option('', '');
@@ -325,7 +315,6 @@ function fillMaxFps(saved) {
   sel.value = saved || '';
 }
 
-// Mouse side buttons: the key each one presses, by the name the DLL takes (the game's own key names).
 const SIDE_KEYS = [
   ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
   ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
@@ -349,8 +338,6 @@ function fillSideKey(id, saved) {
   sel.value = saved || '';
 }
 
-// Field of view: step 0 of the slider is the game's own (about 79 degrees), then 70 to 110 in fives. A value saved by
-// hand that is none of those stays as it is until the player moves the slider.
 const STOCK_FOV = 79.3;
 const FOV_STEPS = ['', '70', '75', '80', '85', '90', '95', '100', '105', '110'];
 let fovOdd = '';
@@ -373,14 +360,12 @@ function drawCone() {
   cone.querySelector('.edge').setAttribute('d', `M${(140 - w.x).toFixed(1)} ${w.y.toFixed(1)}L140 138L${(140 + w.x).toFixed(1)} ${w.y.toFixed(1)}`);
   cone.querySelector('.stock').setAttribute('d', `M${(140 - s.x).toFixed(1)} ${s.y.toFixed(1)}L140 138L${(140 + s.x).toFixed(1)} ${s.y.toFixed(1)}`);
   cone.querySelector('.rings').innerHTML = [42, 83, 124].map((r) => `<path d="${wedge(120, r).arc}"/>`).join('');
-  // a tick every ten degrees on the outer ring, a longer one every thirty
   let ticks = '';
   for (let a = -60; a <= 60; a += 10) {
     const rad = a * Math.PI / 180, r2 = a % 30 ? 129 : 133;
     ticks += `<path d="M${(140 + 124 * Math.sin(rad)).toFixed(1)} ${(138 - 124 * Math.cos(rad)).toFixed(1)}L${(140 + r2 * Math.sin(rad)).toFixed(1)} ${(138 - r2 * Math.cos(rad)).toFixed(1)}"/>`;
   }
   cone.querySelector('.ticks').innerHTML = ticks;
-  // the figure, tied to the right edge of the cone by a leader; the game's own, named on the left
   const lx = 140 + w.x, ly = w.y, right = Math.min(274, lx + 26);
   cone.querySelector('.lead').setAttribute('d', `M${lx.toFixed(1)} ${ly.toFixed(1)}L${(lx + 9).toFixed(1)} ${(ly - 9).toFixed(1)}H${right.toFixed(1)}`);
   const now = $('coneNow');
@@ -403,18 +388,15 @@ function syncClientMods(busy = false) {
 }
 $('clientmods').addEventListener('change', () => syncClientMods(false));
 
-// "Vulkan (DXVK)": on Windows a choice; on Linux the game always runs on Proton's DXVK, so it shows as on and fixed.
 const LINUX = /Linux/.test(navigator.userAgent);
 function showDxvk(on) {
   $('dxvk').checked = LINUX || on;
 }
 fresh.push(() => { if (LINUX) $('dxvkNote').textContent = t('set.dxvk.linux'); });
 
-// What the status line says: plain progress, a fault (red), or good news (the password changed).
 function setStatus(text, fraction, kind) {
   $('status').textContent = text || '';
   $('status').className = kind || '';
-  // The gauge: a measured part when there is one, a sweep while the launcher works on something it cannot measure.
   const show = typeof fraction === 'number' && fraction >= 0, busy = 'busy' in $('app').dataset;
   $('gauge').hidden = !show && !busy;
   $('bar').classList.toggle('sweep', busy && !show);
@@ -441,7 +423,6 @@ function syncMode() {
   syncKept();
 }
 
-// "Mantener la sesión iniciada": with a kept session for the name typed, Play needs no password.
 let keptName = '';
 function keeps() {
   return !!keptName && !$('create').checked && $('name').value.trim().toLowerCase() === keptName.toLowerCase();
@@ -470,7 +451,6 @@ for (const id of ['create', 'modeLogin']) $(id).addEventListener('change', () =>
 });
 fresh.push(syncMode);
 
-// "¿Olvidaste tu contraseña?": a second form in place of the first, for the code an admin hands out.
 function showReset(on) {
   $('form').hidden = on;
   $('resetForm').hidden = !on;
@@ -484,7 +464,6 @@ function showReset(on) {
 $('forgot').addEventListener('click', () => showReset(true));
 $('resetBack').addEventListener('click', () => showReset(false));
 
-// "Cambiar contraseña o clave de recuperación": a third form, with the current password.
 function showAccount(on) {
   $('form').hidden = on;
   $('accountForm').hidden = !on;
@@ -535,8 +514,7 @@ $('accKey').addEventListener('click', async () => {
   }
 });
 
-// The recovery key, shown once (after a new account, or on request); the window stays up until the player saved it.
-let recoveryCovers = [];   // the forms the key stands in for while it shows
+let recoveryCovers = [];
 function showRecovery(key) {
   recoveryCovers = ['form', 'resetForm', 'accountForm'].filter((id) => !$(id).hidden);
   for (const id of recoveryCovers) $(id).hidden = true;
@@ -546,7 +524,7 @@ function showRecovery(key) {
   $('recoveryDone').focus();
 }
 $('recoveryCopy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText($('recoveryKey').textContent); $('recoveryCopy').textContent = t('recovery.copied'); } catch (e) { /* select it by hand */ }
+  try { await navigator.clipboard.writeText($('recoveryKey').textContent); $('recoveryCopy').textContent = t('recovery.copied'); } catch (e) {  }
 });
 $('recoveryDone').addEventListener('click', () => {
   $('recoveryBox').hidden = true;
@@ -598,7 +576,6 @@ $('form').addEventListener('submit', async (ev) => {
   await invoke('play', { args: { name, password, remember: $('remember').checked, create: creating, invite: creating && invite ? invite : null, gamedir: $('gamedir').value.trim(), resolution: res, width: w, height: h, windowed: $('windowed').checked, mousesens: $('mousesens').value.trim(), clientmods: $('clientmods').checked, maxfps: $('maxfps').value, fov: fovValue(), focallength: $('focallength').checked, replayui: $('replayui').checked, adsmult: $('adsmult').value.trim(), scopemult: $('scopemult').value.trim(), sidebutton1: $('sidebutton1').value, sidebutton2: $('sidebutton2').value, dxvk: $('dxvk').checked, classbuttons: $('classbuttons').checked } });
 });
 
-// Links of the bottom rail: the Rust side knows the addresses and opens them in the player's browser.
 const PREVIEW_LINKS = { status: 'https://grp.limacashout.pro/status/', source: 'https://github.com/Aquilabot/GRPLauncher', support: 'https://ko-fi.com/aquilabot' };
 for (const b of document.querySelectorAll('.ext')) b.addEventListener('click', () => {
   if (tauri) invoke('open_link', { which: b.dataset.url }).catch(() => {});
@@ -607,9 +584,6 @@ for (const b of document.querySelectorAll('.ext')) b.addEventListener('click', (
 
 $('telemetry').addEventListener('change', () => invoke('set_telemetry', { on: $('telemetry').checked }).catch(() => {}));
 
-// Release notes from the server, newest first. Their text goes in as text, never as HTML. Entries newer than the
-// last one the player saw get a mark; touching the list or pressing Play counts as seen (the marks stay until the
-// window closes, so the player can still tell which ones were new).
 const NOTES_PER_PAGE = 5;
 let notesTop = 0, notesSeen = 0, notesShown = [], notesPage = 0;
 
@@ -677,7 +651,6 @@ async function loadNotes() {
     notesTop = notesShown[0].id;
     if (notesTop > prevTop) notesPage = 0;
     notesSeen = Math.max(notesSeen, r.seen || 0);
-    // A player who has never seen the list: everything in it is history, nothing is news.
     if (!notesSeen) { notesSeen = notesMarked = notesTop; invoke('mark_notes_seen', { id: notesTop }); }
   }
   drawNotes();
@@ -692,7 +665,6 @@ function markNotesSeen() {
 
 for (const ev of ['pointerdown', 'wheel', 'keydown']) $('notesList').addEventListener(ev, markNotesSeen, { passive: true });
 
-// Match history: fetched on demand from POST /history using the cached session token or the credentials on the right.
 let histFilter = 'all', histState = 'idle', histData = null, histError = '', histLoadedKey = '', histDirty = true, histReq = 0;
 
 function showAge(ts) {
@@ -866,7 +838,6 @@ $('histAction').addEventListener('click', () => {
   loadHistory();
 });
 
-// A list that goes on below its edge fades there, until the player reaches the end.
 function watchMore(box) {
   const sync = () => box.classList.toggle('more', box.scrollHeight - box.scrollTop - box.clientHeight > 8);
   box.addEventListener('scroll', sync, { passive: true });
@@ -882,7 +853,7 @@ $('form').addEventListener('submit', markNotesSeen);
 listen('status', (e) => setStatus(e.payload.text, e.payload.fraction));
 listen('recovery', (e) => showRecovery(e.payload));
 listen('playing', () => {
-  if (!$('recoveryBox').hidden) { minimizeWhenSaved = true; return; }   // the key first
+  if (!$('recoveryBox').hidden) { minimizeWhenSaved = true; return; }
   if (tauri) tauri.window.getCurrentWindow().minimize();
 });
 listen('done', (e) => {
@@ -896,10 +867,10 @@ listen('done', (e) => {
     if (!e.payload.error) { $('modeLogin').checked = true; syncMode(); }
   }
   if (tauri) { const w = tauri.window.getCurrentWindow(); w.unminimize(); w.setFocus(); }
-  loadNotes(); // the server may have changed while the player was in the game
+  loadNotes();
   histDirty = true;
   if ($('app').dataset.view === 'history' && !e.payload.error) loadHistory(true);
-  invoke('get_state').then((s) => { showDxvk(s.dxvk); keptName = s.keptname || ''; syncKept(); }); // a game that failed on Vulkan turned it off; a kept session may have started or ended
+  invoke('get_state').then((s) => { showDxvk(s.dxvk); keptName = s.keptname || ''; syncKept(); });
 });
 
 (async () => {
@@ -908,7 +879,7 @@ listen('done', (e) => {
   $('name').value = s.name;
   $('gamedir').value = s.gamedir;
   $('windowed').checked = s.windowed;
-  if (LINUX) $('windowedRow').hidden = true;   // always a screen-sized window there
+  if (LINUX) $('windowedRow').hidden = true;
   $('server').textContent = s.server;
   fresh.push(() => { $('version').textContent = t('version', { v: s.version }); });
   fillResolutions(s.resolution);
@@ -929,7 +900,6 @@ listen('done', (e) => {
   $('telemetry').checked = s.telemetry !== false;
   $('remember').checked = s.remember !== false;
   keptName = s.keptname || '';
-  // The language the player chose; the first time, English for a system in English and Spanish for the rest.
   const initialLang = s.lang || (/^en\b/i.test(navigator.language || '') ? 'en' : 'es');
   applyLang(initialLang);
   if (!s.lang && initialLang === 'en') invoke('set_lang', { lang: 'en' }).catch(() => {});
@@ -939,7 +909,6 @@ listen('done', (e) => {
   if (!tauri) preview(location.hash.slice(1).split(','));
 })();
 
-// Outside the launcher only: states to look at, named in the address (index.html#history,settings,en,create,busy,calc,fault,kept).
 function preview(want) {
   if (want.includes('en')) applyLang('en');
   if (want.includes('auth')) previewHistoryMode = 'auth';

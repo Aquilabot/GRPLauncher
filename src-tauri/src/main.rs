@@ -1,19 +1,3 @@
-// GRP launcher: signs a player in to our account service, keeps itself and the game folder equal to what the
-// server publishes, then starts the unmodified Ghost Recon Phantoms client against our servers and answers what
-// the game asks its launcher over \\.\pipe\Ghost_Recon_Phantoms.
-//
-//   GRPLauncher.exe                                   the window
-//   GRPLauncher.exe --user N --password P [--create] [--invite C] [--gamedir <folder>] [--nosync]   no window (tests)
-//                   [--remember]: keep the session (as the window's "Mantener la sesión iniciada"); no --password:
-//                   the kept session; --user N --signout: end it
-//   GRPLauncher.exe --user N --password P --reset <code>   sets the new password P with an admin's code, no window (tests)
-//   GRPLauncher.exe --session <name>.<token> --gamedir <folder>     only answer the game and run it (Linux, inside Wine)
-//   GRPLauncher.exe --vulkan-check                    prints "ok <device>" or "no <why>": can DXVK run here (Windows)
-//
-// Settings next to the program, launcher.ini: server, accounthost, accountport, port, accesskey, language.
-// What the player chose last (never the password), the window's language ("lang": es or en) and the last release note
-// seen: %APPDATA%\GRPLauncher\settings.txt;
-// log: launcher.log there.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod core;
@@ -30,25 +14,25 @@ struct State {
     version: u32,
     name: String,
     gamedir: String,
-    resolution: String, // "auto" or "WxH"
+    resolution: String,
     windowed: bool,
-    mousesens: String,  // empty: leave KeyMappingsPC.ini untouched
+    mousesens: String,
     clientmods: bool,
-    maxfps: String,     // empty: the monitor's refresh rate
-    fov: String,        // empty: stock (~79.3 deg horizontal at 16:9)
-    focallength: bool,  // false: stock ADS curve; true: focal-length scaling
-    replayui: bool,     // the replay viewer (bar, cameras, scoreboard); on unless "0"
-    adsmult: String,    // empty or "1.0": stock multiplier
-    scopemult: String,  // empty or "1.0": stock multiplier
-    sidebutton1: String, // the key mouse side button 1 presses; empty: none
+    maxfps: String,
+    fov: String,
+    focallength: bool,
+    replayui: bool,
+    adsmult: String,
+    scopemult: String,
+    sidebutton1: String,
     sidebutton2: String,
     dxvk: bool,
     classbuttons: bool,
     server: String,
-    lang: String,       // "es", "en", or empty the first time: the window picks by the system's language
-    remember: bool,     // "Mantener la sesión iniciada" (on unless the player turned it off)
-    keptname: String,   // the account this launcher keeps signed in; empty: none
-    telemetry: bool,    // anonymous usage data (telemetry.rs); on unless "0"
+    lang: String,
+    remember: bool,
+    keptname: String,
+    telemetry: bool,
 }
 
 struct SavedClientMods {
@@ -62,7 +46,6 @@ struct SavedClientMods {
     sidebuttons: [String; 2],
 }
 
-/// "Mejoras del cliente" as settings.txt keeps it.
 fn saved_client_mods(s: &std::collections::HashMap<String, String>) -> SavedClientMods {
     SavedClientMods {
         on: s.get("clientmods").map_or(true, |v| v != "0"),
@@ -76,12 +59,10 @@ fn saved_client_mods(s: &std::collections::HashMap<String, String>) -> SavedClie
     }
 }
 
-/// "Vulkan (DXVK)" as settings.txt keeps it: "dxvk", on unless "0" (the launcher writes "0" when the game failed with it).
 fn saved_dxvk(s: &std::collections::HashMap<String, String>) -> bool {
     s.get("dxvk").map_or(true, |v| v != "0")
 }
 
-/// "Botones de clase" as settings.txt keeps it: "classbuttons", on unless "0".
 fn saved_class_buttons(s: &std::collections::HashMap<String, String>) -> bool {
     s.get("classbuttons").map_or(true, |v| v != "0")
 }
@@ -117,7 +98,6 @@ fn get_state() -> State {
     }
 }
 
-/// The window's language, kept for next time; the texts this side writes follow it.
 #[tauri::command]
 fn set_lang(lang: String) {
     let lang = if lang == "en" { "en" } else { "es" };
@@ -125,7 +105,6 @@ fn set_lang(lang: String) {
     core::save_settings(&[("lang", lang.to_string())]);
 }
 
-/// The links of the window's bottom rail, by name: only these addresses are ever opened, in the player's browser.
 #[tauri::command]
 fn open_link(which: String) {
     let url = match which.as_str() {
@@ -143,7 +122,6 @@ fn open_link(which: String) {
     }
 }
 
-/// "Datos de uso anónimos", kept as soon as it changes; grp-client.ini gets it at the next start of the game.
 #[tauri::command]
 fn set_telemetry(on: bool) {
     core::save_settings(&[("telemetry", if on { "1" } else { "0" }.to_string())]);
@@ -193,7 +171,7 @@ fn yes() -> bool {
 #[derive(Serialize, Clone)]
 struct Status {
     text: String,
-    fraction: f64, // below 0: no progress bar
+    fraction: f64,
 }
 
 #[derive(Serialize, Clone)]
@@ -202,7 +180,6 @@ struct Done {
     need_invite: bool,
 }
 
-// Runs in its own thread; the window hears about it through the events "status", "playing" and "done".
 #[tauri::command]
 fn play(app: tauri::AppHandle, args: PlayArgs) {
     std::thread::spawn(move || {
@@ -257,7 +234,6 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
     });
 }
 
-// The "¿Olvidaste tu contraseña?" form. Off the window's thread: it waits for the network.
 #[tauri::command(async)]
 fn reset_password(name: String, code: String, password: String) -> Result<(), String> {
     let r = core::reset_password(&name, &code, &password);
@@ -269,7 +245,6 @@ fn reset_password(name: String, code: String, password: String) -> Result<(), St
     }
 }
 
-// "Cambiar contraseña": with the current one. Off the window's thread: it waits for the network.
 #[tauri::command(async)]
 fn change_password(name: String, password: String, new_password: String) -> Result<(), String> {
     let r = core::change_password(&name, &password, &new_password);
@@ -281,7 +256,6 @@ fn change_password(name: String, password: String, new_password: String) -> Resu
     }
 }
 
-// "Nueva clave de recuperación": the key, shown once; it replaces the earlier one.
 #[tauri::command(async)]
 fn new_recovery_key(name: String, password: String) -> Result<String, String> {
     let r = core::new_recovery_key(&name, &password);
@@ -292,22 +266,19 @@ fn new_recovery_key(name: String, password: String) -> Result<String, String> {
 #[derive(Serialize)]
 struct Notes {
     notes: Vec<notes::Note>,
-    seen: u32, // highest id the player has seen; newer ones are marked as new
+    seen: u32,
 }
 
-// Off the window's thread: it waits for the network.
 #[tauri::command(async)]
 fn get_notes() -> Notes {
     Notes { notes: notes::fetch(), seen: core::settings().get("notesseen").and_then(|v| v.parse().ok()).unwrap_or(0) }
 }
 
-// "Cerrar sesión": this launcher no longer keeps the account signed in. Off the window's thread: it tells the server.
 #[tauri::command(async)]
 fn sign_out() {
     core::sign_out();
 }
 
-// Match history from POST /history (cached session token or password secret). Off the window's thread.
 #[tauri::command(async)]
 fn get_history(name: String, password: String, filter: String, limit: u32) -> Result<serde_json::Value, String> {
     core::fetch_history(&name, &password, &filter, limit)
@@ -335,8 +306,6 @@ fn arg(args: &[String], key: &str) -> Option<String> {
     args.iter().position(|a| a == key).and_then(|i| args.get(i + 1).cloned())
 }
 
-/// Whether this program runs from the temporary folder, where WinRAR, 7-Zip and Explorer put a program opened from
-/// inside an archive (%TEMP%\Rar$EXa..., %TEMP%\Temp1_<zip>): it and its launcher.ini vanish when the archive closes.
 #[cfg(windows)]
 fn inside_temp_folder() -> bool {
     let full = |p: std::path::PathBuf| p.canonicalize().ok().map(|p| p.to_string_lossy().to_lowercase());
@@ -346,7 +315,6 @@ fn inside_temp_folder() -> bool {
     }
 }
 
-/// Official WebView2 Runtime version strings ("pv") are non-empty and not "0.0.0.0".
 fn is_valid_webview2_version(v: &str) -> bool {
     let t = v.trim();
     !t.is_empty() && t != "0.0.0.0"
@@ -380,8 +348,6 @@ fn read_reg_sz(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str, v
     Some(String::from_utf16_lossy(&buf[..end]))
 }
 
-/// Checks whether Microsoft Edge WebView2 Runtime is installed (per-machine or per-user), matching WebView2Loader.
-/// GRP_WEBVIEW2_CHECK=present|missing overrides the check for tests.
 #[cfg(windows)]
 fn webview2_installed() -> bool {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY};
@@ -438,7 +404,6 @@ fn show_startup_error_dialog(err: &str) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // Before anything else: this is a child of the launcher that only answers one question (see core::vulkan_ready).
     #[cfg(windows)]
     if args.first().map(String::as_str) == Some("--vulkan-check") {
         let r = core::vulkan_probe();
@@ -461,7 +426,6 @@ fn main() {
     if core::self_update(&args) {
         return;
     }
-    // The last step alone, with the session made by another copy of the launcher (what the Linux build runs inside Wine).
     if let Some(session) = arg(&args, "--session") {
         let dir = arg(&args, "--gamedir").map(std::path::PathBuf::from).unwrap_or_else(core::default_game_dir);
         if let Err(e) = core::run_game(&dir, &session, &|_, _| {}, &|| {}) {

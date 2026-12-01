@@ -1,5 +1,3 @@
-//! One side of a session: its id, its ciphers, the counter of what it sends and the window of what it took.
-
 use crate::frame::{Header, Kind, HEADER_LEN};
 use crate::replay::Window;
 use crate::suite::CipherPair;
@@ -22,7 +20,6 @@ impl Session {
         self.ciphers.recv.authenticates()
     }
 
-    /// A whole frame of this kind with `plain` sealed in it.
     pub fn seal(&self, kind: Kind, plain: &[u8]) -> Vec<u8> {
         let counter = self.sent.fetch_add(1, Ordering::Relaxed) + 1;
         let header = Header { kind, session: self.id, counter }.bytes();
@@ -32,7 +29,6 @@ impl Session {
         out
     }
 
-    /// A DATA frame: the server port and the game's datagram.
     pub fn seal_data(&self, port: u16, payload: &[u8]) -> Vec<u8> {
         let mut plain = Vec::with_capacity(2 + payload.len());
         plain.extend_from_slice(&port.to_le_bytes());
@@ -40,8 +36,6 @@ impl Session {
         self.seal(Kind::Data, &plain)
     }
 
-    /// The opened body of a frame of this session, once: None when it does not open or its counter was taken.
-    /// The window is only touched by frames that opened, so a forged one cannot use up a counter.
     pub fn open(&self, header: &Header, frame: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(frame.len());
         self.ciphers.recv.open(&frame[..HEADER_LEN], header.counter, &frame[HEADER_LEN..], &mut out).ok()?;
@@ -52,7 +46,6 @@ impl Session {
     }
 }
 
-/// A DATA body: (server port, datagram).
 pub(crate) fn split_data(plain: &[u8]) -> Option<(u16, &[u8])> {
     if plain.len() < 2 {
         return None;

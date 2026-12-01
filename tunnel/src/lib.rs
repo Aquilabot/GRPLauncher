@@ -1,20 +1,3 @@
-//! The game's UDP through a tunnel (issue #34, step 1).
-//!
-//! The game only knows how to talk PRUDP to an address and a port. With the tunnel on, the launcher tells it the
-//! server is at 127.0.0.1: a client relay ([`client::ClientRelay`]) listens there on the lobby and match ports and
-//! carries every datagram to the server relay ([`server::ServerRelay`]) on the VPS, which hands it to the real
-//! servers on that machine. Each player gets an address of its own there (127.N.0.1, one /16 per player), so the
-//! servers keep telling players apart by where their packets come from, and the server relay answers the lobby
-//! which real address and which local ports stand behind each one (its "whois", [`server::whois`]).
-//!
-//! Step 1 carries the datagrams in clear ([`suite::NullSuite`]). Everything after the handshake already goes
-//! through [`suite::Cipher`] (seal/open with the frame header as associated data and a per-direction counter as
-//! nonce), and the handshake through [`suite::Suite`], so step 2 (Noise with ChaCha20-Poly1305) is a new suite and
-//! nothing else. The counter also feeds a replay window ([`replay::Window`]) that drops duplicates, which is what
-//! step 3 needs to send small datagrams twice ([`Redundancy`]).
-//!
-//! Frame layout and the size budget: [`frame`].
-
 pub mod client;
 pub mod frame;
 pub mod replay;
@@ -27,16 +10,12 @@ mod e2e;
 
 use std::sync::Arc;
 
-/// Where a relay writes what it does (the launcher's log, the server relay's stdout).
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// A log that writes nothing.
 pub fn quiet() -> Log {
     Arc::new(|_| {})
 }
 
-/// Step 3, first part: a data frame whose sealed size is at most `duplicate_up_to` bytes goes out twice; the
-/// receiver's replay window keeps the first copy that arrives. 0 (the default) sends everything once.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Redundancy {
     pub duplicate_up_to: usize,
@@ -52,9 +31,6 @@ impl Redundancy {
     }
 }
 
-/// Random bytes from the standard library alone: SipHash keyed by the process's random seed over a counter and the
-/// clock. Good enough for session ids and handshake nonces in step 1, where nothing is secret; step 2's keys come
-/// from its own suite.
 pub fn random_bytes(out: &mut [u8]) {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
@@ -82,7 +58,6 @@ pub fn random_u32_nonzero() -> u32 {
     }
 }
 
-/// "21030-21034" or "21030,21031,21032": the ports, in order, without repeats.
 pub fn parse_ports(s: &str) -> Result<Vec<u16>, String> {
     let mut out = Vec::new();
     for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {

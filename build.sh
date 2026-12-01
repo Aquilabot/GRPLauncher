@@ -7,6 +7,7 @@
 #   ./build.sh publish    the same, then upload the artifacts to the server (players' launchers replace themselves on next start)
 set -euo pipefail
 cd "$(dirname "$0")"
+if [ -f ../research/tools/comments.py ]; then python3 ../research/tools/comments.py check . > /dev/null || { python3 ../research/tools/comments.py check .; exit 1; }; fi
 ( cd src-tauri && cargo xwin build --release --target x86_64-pc-windows-msvc )
 ( cd src-tauri && cargo build --release )
 mkdir -p dist dist/linux
@@ -20,14 +21,11 @@ version="$(grep -oP 'pub const VERSION: u32 = \K[0-9]+' src-tauri/src/core.rs)"
 semver="$(grep -oP '^version = "\K[^"]+' src-tauri/Cargo.toml)"
 printf '%s %s\n' "$version" "$(sha256sum dist/GRPLauncher.exe | cut -d' ' -f1)" > dist/version.txt
 printf '%s %s\n' "$version" "$(sha256sum dist/GRPLauncher-linux | cut -d' ' -f1)" > dist/version-linux.txt
-# Launchers from version 25 take an update only from a version list with the publisher's signature (tools/sign.sh).
 tools/sign.sh launcher/version.txt dist/version.txt
 tools/sign.sh launcher/version-linux.txt dist/version-linux.txt
 ( cd dist && rm -f GRPLauncher.zip && zip -q GRPLauncher.zip GRPLauncher.exe launcher.ini LEEME.txt LICENSE )
 
 MAKENSIS_CMD="${MAKENSIS:-$(command -v makensis || true)}"
-# No native makensis (Arch has it only in the AUR): NSIS's own Windows build under Wine, fetched once into the cache
-# (official 3.10 zip, checked against its hash) and run in a Wine prefix of its own, so nothing is installed.
 if [ -z "$MAKENSIS_CMD" ] && command -v wine >/dev/null; then
   nsis_dir="${XDG_CACHE_HOME:-$HOME/.cache}/grplauncher/nsis"
   if [ ! -f "$nsis_dir/nsis-3.10/makensis.exe" ]; then
@@ -63,7 +61,6 @@ fi
 
 ls -la dist
 if [ "${1:-}" = publish ]; then
-  # The programs first, then each list with its signature: a launcher that reads a list finds what it names.
   files=(dist/GRPLauncher.exe dist/GRPLauncher.zip dist/GRPLauncher-linux)
   if [ -f dist/GRPLauncher-Setup.exe ]; then
     files+=(dist/GRPLauncher-Setup.exe)

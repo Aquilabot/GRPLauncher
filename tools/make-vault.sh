@@ -69,7 +69,7 @@ with open(out_path, "w", encoding="utf-8", newline="\n") as out:
 print(f"{file_count} files ({block_files} with {block_size // (1024 * 1024) or block_size} block hashes)")
 PY
 if [ "${GRP_SKIP_SIGN:-0}" != 1 ]; then
-  "$(dirname "$0")/sign.sh" manifest.txt "$stage/manifest.txt"   # the launcher (25 on) asks for manifest.txt.sig
+  "$(dirname "$0")/sign.sh" manifest.txt "$stage/manifest.txt"
 fi
 echo "$(du -sh "$stage/files" | cut -f1)"
 if [ -n "$host" ]; then

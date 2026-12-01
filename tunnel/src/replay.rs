@@ -1,7 +1,3 @@
-//! Which counters a session has already taken: drops replays (step 2) and the second copy of a duplicated
-//! datagram (step 3). A sliding window of 1024 counters behind the highest seen, as WireGuard's (RFC 6479); older
-//! ones are dropped too, which only happens to a datagram that lost a race by more than 1024 others.
-
 const WORDS: usize = 16;
 const SIZE: u64 = (WORDS * 64) as u64;
 
@@ -16,7 +12,6 @@ impl Window {
         Window::default()
     }
 
-    /// True the first time a counter comes (and marks it taken); false for 0, a repeat, or one too old.
     pub fn accept(&mut self, counter: u64) -> bool {
         if counter == 0 {
             return false;
@@ -73,7 +68,7 @@ mod tests {
         assert!(w.accept(50));
         assert!(!w.accept(50));
         assert!(w.accept(99));
-        assert!(w.accept(2000)); // jumps: 100 is now 1900 behind
+        assert!(w.accept(2000));
         assert!(!w.accept(100));
         assert!(w.accept(1500));
         assert!(!w.accept(1500));
@@ -88,6 +83,6 @@ mod tests {
             assert!(w.accept(c));
         }
         assert!(w.accept(1_000_000));
-        assert!(w.accept(1_000_000 - 64)); // slot reused, cleared
+        assert!(w.accept(1_000_000 - 64));
     }
 }
