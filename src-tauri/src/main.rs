@@ -27,6 +27,7 @@ struct State {
     sidebutton2: String,
     dxvk: bool,
     classbuttons: bool,
+    tunnel: bool,
     server: String,
     lang: String,
     remember: bool,
@@ -64,6 +65,10 @@ fn saved_class_buttons(s: &std::collections::HashMap<String, String>) -> bool {
     s.get("classbuttons").map_or(true, |v| v != "0")
 }
 
+fn saved_tunnel(s: &std::collections::HashMap<String, String>) -> bool {
+    s.get("tunnel").map(|v| v == "1").unwrap_or_else(|| core::config().tunnel)
+}
+
 #[tauri::command]
 fn get_state() -> State {
     let s = core::settings();
@@ -86,6 +91,7 @@ fn get_state() -> State {
         sidebutton2,
         dxvk: saved_dxvk(&s),
         classbuttons: saved_class_buttons(&s),
+        tunnel: saved_tunnel(&s),
         server: core::config().server.clone(),
         lang: s.get("lang").cloned().unwrap_or_default(),
         remember: s.get("remember").map(|v| v != "0").unwrap_or(true),
@@ -157,6 +163,8 @@ struct PlayArgs {
     dxvk: bool,
     #[serde(default = "yes")]
     classbuttons: bool,
+    #[serde(default)]
+    tunnel: bool,
 }
 
 fn yes() -> bool {
@@ -194,6 +202,7 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
             ("sidebutton2", core::parse_side_key(&args.sidebutton2)),
             ("dxvk", if args.dxvk { "1" } else { "0" }.to_string()),
             ("classbuttons", if args.classbuttons { "1" } else { "0" }.to_string()),
+            ("tunnel", if args.tunnel { "1" } else { "0" }.to_string()),
             ("remember", if args.remember { "1" } else { "0" }.to_string()),
         ]);
         let progress_app = app.clone();
@@ -218,7 +227,7 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
             let playing_app = app.clone();
             let client = core::client_mods(core::client_mods_on(), &args.maxfps, &args.fov, args.focallength, args.replayui, &args.adsmult, &args.scopemult, [&args.sidebutton1, &args.sidebutton2]);
             let mouse_sens = core::parse_mouse_sens(&args.mousesens);
-            let opts = core::PlayOptions { sync: true, width: args.width, height: args.height, windowed: args.windowed, mouse_sens, client, dxvk: args.dxvk, class_buttons: args.classbuttons, run: true };
+            let opts = core::PlayOptions { sync: true, width: args.width, height: args.height, windowed: args.windowed, mouse_sens, client, dxvk: args.dxvk, class_buttons: args.classbuttons, tunnel: args.tunnel, run: true };
             error = core::play(&args.name, &args.password, args.remember, std::path::Path::new(&args.gamedir), &opts, &progress, &move || {
                 let _ = playing_app.emit("playing", ());
             })
@@ -422,7 +431,8 @@ fn main() {
     }
     if let Some(session) = arg(&args, "--session") {
         let dir = arg(&args, "--gamedir").map(std::path::PathBuf::from).unwrap_or_else(core::default_game_dir);
-        if let Err(e) = core::run_game(&dir, &session, &|_, _| {}, &|| {}) {
+        let tunnel_on = std::env::var("GRP_TUNNEL").ok().as_deref() == Some("1");
+        if let Err(e) = core::run_game(&dir, &session, tunnel_on, &|_, _| {}, &|| {}) {
             core::log(&format!("failed: {}", e));
             std::process::exit(1);
         }
@@ -462,6 +472,7 @@ fn main() {
             client,
             dxvk: saved_dxvk(&saved),
             class_buttons: saved_class_buttons(&saved),
+            tunnel: saved_tunnel(&saved),
             run: !args.iter().any(|a| a == "--prepare-only"),
         };
         let r = core::play(

@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "grp-launcher"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "ed25519-dalek",
  "grp-tunnel",

@@ -19,8 +19,9 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 32;
+pub const VERSION: u32 = 33;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
+pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
 pub struct Config {
     pub server: String,
@@ -77,7 +78,7 @@ pub fn config() -> &'static Config {
             tunnel: get("tunnel", "0") == "1",
             tunnel_port: get("tunnelport", "21035").parse().unwrap_or(21035),
             tunnel_ports: get("tunnelports", "21030-21034"),
-            tunnel_key: get("tunnelkey", ""),
+            tunnel_key: get("tunnelkey", DEFAULT_TUNNEL_KEY),
         }
     })
 }
@@ -1628,6 +1629,7 @@ pub struct PlayOptions {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub dxvk: bool,
     pub class_buttons: bool,
+    pub tunnel: bool,
     pub run: bool,
 }
 
@@ -1775,7 +1777,7 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
         return Ok(());
     }
     let started = std::time::SystemTime::now();
-    let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), progress, playing);
+    let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), o.tunnel, progress, playing);
     let r = match r {
         Ok(()) if crate::crash::video_memory_failure(game_dir, started) => {
             log("game closed: out of video memory");
@@ -1887,9 +1889,9 @@ fn run_elevated(exe: &Path, args: &str) -> Result<u32, u32> {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn start_tunnel(account: &str, session: &str) -> Option<grp_tunnel::client::ClientRelay> {
+fn start_tunnel(account: &str, session: &str, enabled: bool) -> Option<grp_tunnel::client::ClientRelay> {
     let c = config();
-    if !c.tunnel {
+    if !enabled && !c.tunnel {
         return None;
     }
     let ports = match grp_tunnel::parse_ports(&c.tunnel_ports) {
@@ -1905,7 +1907,7 @@ fn start_tunnel(account: &str, session: &str) -> Option<grp_tunnel::client::Clie
         return None;
     };
     let mut cfg = grp_tunnel::client::ClientConfig::new(server, &ports);
-    if !c.tunnel_key.is_empty() {
+    if !c.tunnel_key.is_empty() && !matches!(c.tunnel_key.as_str(), "none" | "off") {
         match grp_tunnel::noise::parse_key_hex(&c.tunnel_key) {
             Ok(pk) => {
                 cfg.suite = std::sync::Arc::new(grp_tunnel::noise::NoiseNkClient::new(pk, session.as_bytes().to_vec()));
@@ -1984,7 +1986,7 @@ fn wine_version() -> Option<String> {
 }
 
 #[cfg(windows)]
-pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
+pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
     ensure_directx(game_dir, progress)?;
     let dxvk = is_dxvk_file(&game_dir.join(DXVK_DLL));
     let dxvk_log = game_dir.join(DXVK_LOG);
@@ -1996,7 +1998,7 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
     progress(tr("Iniciando el juego...", "Launching the game..."), -1.0);
     let c = config();
     let (hist_user, hist_token) = session.split_once('.').unwrap_or((session, ""));
-    let tunnel = start_tunnel(hist_user, session);
+    let tunnel = start_tunnel(hist_user, session, tunnel_on);
     let (sandbox, lobby_port) = match &tunnel {
         Some(t) => ("127.0.0.1".to_string(), t.local_port(c.port).unwrap_or(c.port)),
         None => (c.server.clone(), c.port),
@@ -2048,7 +2050,7 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
 }
 
 #[cfg(not(windows))]
-pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
+pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
     progress(tr("Preparando Proton...", "Preparing Proton..."), -1.0);
     let helper = share_dir().join("GRPLauncher.exe");
     let _ = std::fs::create_dir_all(share_dir());
@@ -2096,6 +2098,9 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
         .arg(win(game_dir));
     if !hist_user.is_empty() && !hist_token.is_empty() {
         cmd.env("GRP_HISTORY_URL", base_url()).env("GRP_HISTORY_USER", hist_user).env("GRP_HISTORY_TOKEN", hist_token);
+    }
+    if tunnel_on || c.tunnel {
+        cmd.env("GRP_TUNNEL", "1");
     }
     let mut child = cmd.spawn().map_err(|e| format!("{}: {}", tr("No se pudo ejecutar umu-run (¿está instalado?)", "Could not run umu-run (is it installed?)"), e))?;
     log(&format!("umu-run started, pid {}, prefix {}", child.id(), prefix.display()));
@@ -2742,5 +2747,10 @@ mod tests {
         assert_eq!(std::fs::read(&local_file).unwrap(), new_data);
         assert!(!dir.join("Yeti.big.delta.part").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_tunnel_key_is_valid_noise_key() {
+        assert!(grp_tunnel::noise::parse_key_hex(DEFAULT_TUNNEL_KEY).is_ok());
     }
 }
