@@ -24,6 +24,22 @@ pub fn send_soon(game_dir: PathBuf, name: String, token: String, delay: Duration
     });
 }
 
+const VRAM_MARK: &[u8] = b"Out of video memory";
+const VRAM_MIN: usize = 3;
+
+pub fn video_memory_failure(game_dir: &Path, since: SystemTime) -> bool {
+    let Ok(entries) = std::fs::read_dir(game_dir.join("BloombergReports")) else { return false };
+    entries.flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let fresh = e.metadata().and_then(|m| m.modified()).map(|m| m >= since).unwrap_or(false);
+        is_report(&name, true) && fresh && std::fs::read(e.path()).map(|b| count_marks(&b) >= VRAM_MIN).unwrap_or(false)
+    })
+}
+
+fn count_marks(buf: &[u8]) -> usize {
+    buf.windows(VRAM_MARK.len()).filter(|w| *w == VRAM_MARK).count()
+}
+
 fn send_pending(game_dir: &Path, name: &str, token: &str) {
     let sent = read_sent();
     let todo = pending(game_dir, &sent, SystemTime::now());
@@ -215,6 +231,22 @@ mod tests {
         assert_eq!(b64(b"fo"), "Zm8");
         assert_eq!(b64(b"foo"), "Zm9v");
         assert_eq!(b64(&[0xfb, 0xff, 0xbf]), "-_-_");
+    }
+
+    #[test]
+    fn a_report_full_of_video_memory_errors_is_told_apart_from_other_crashes() {
+        let dir = std::env::temp_dir().join(format!("grp-vram-test-{}", std::process::id()));
+        let bb = dir.join("BloombergReports");
+        std::fs::create_dir_all(&bb).unwrap();
+        let line = b"2026-12-01 11:37:09.826 ERROR OTHERS Out of video memory.\n";
+        std::fs::write(bb.join("Exception_0x1_2026_12_01_09h15m08s__report.breport"), [b"BIN8".as_slice(), &line.repeat(5)].concat()).unwrap();
+        let before = SystemTime::now() - Duration::from_secs(60);
+        assert!(video_memory_failure(&dir, before));
+        assert!(!video_memory_failure(&dir, SystemTime::now() + Duration::from_secs(60)));
+        std::fs::write(bb.join("Exception_0x1_2026_12_01_09h15m08s__report.breport"), [b"BIN8".as_slice(), &line.repeat(2)].concat()).unwrap();
+        assert!(!video_memory_failure(&dir, before));
+        assert!(!video_memory_failure(&dir.join("none"), before));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

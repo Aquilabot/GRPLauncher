@@ -89,6 +89,7 @@ Tauri 2 application: the window is plain HTML/JS in `ui/`, and the backend logic
   `version.dll`'s sha256, all in URL-safe base64. A report the server stored, or refused for good (`ERR name`, `size`,
   `data`, `empty`), goes into `crash-sent.txt`; anything else (`ERR slow`, network) is tried again on the next pass.
   Off with `crashreports=0` in `settings.txt` or `GRP_NO_CRASH_REPORTS` set. Server side: `QuazalWV/CrashReports2016.cs`.
+  When the game exits and a report written during that run carries three or more `Out of video memory` lines, `play` returns an error that says so and what to lower (textures, resolution; Proton or DXVK on Linux), and `launcher.log` notes it.
 - `telemetry.rs`: anonymous usage data (launcher 28). `version.dll` (`telemetry.c`) writes each run of the game to
   `grp-telemetry/session-<unix>.json` in the game folder, every 30 s. 5 s after the game exits (and 8 s after a
   sign-in, only for files written before it), on a thread of its own, each one goes to `POST /telemetry` with the

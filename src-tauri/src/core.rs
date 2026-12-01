@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 31;
+pub const VERSION: u32 = 32;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 
 pub struct Config {
@@ -1772,7 +1772,19 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
         log("prepared, not started (--prepare-only)");
         return Ok(());
     }
+    let started = std::time::SystemTime::now();
     let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), progress, playing);
+    let r = match r {
+        Ok(()) if crate::crash::video_memory_failure(game_dir, started) => {
+            log("game closed: out of video memory");
+            Err(tr(
+                "El juego se cerró porque se quedó sin memoria de vídeo. Baja la calidad de las texturas y la resolución en las opciones del juego. En Linux, usa Proton en lugar de Wine a secas (o DXVK).",
+                "The game closed because it ran out of video memory. Lower the texture quality and the resolution in the game's options. On Linux, use Proton rather than plain Wine (or DXVK).",
+            )
+            .to_string())
+        }
+        other => other,
+    };
     crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
     crate::telemetry::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5), None);
     r
