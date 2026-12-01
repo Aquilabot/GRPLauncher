@@ -1900,8 +1900,40 @@ fn start_tunnel(account: &str) -> Option<grp_tunnel::client::ClientRelay> {
     }
 }
 
-fn wine_dll_overrides(dxvk: bool) -> &'static str {
-    if dxvk { "version=n,b;d3d9=n,b" } else { "version=n,b" }
+fn wine_app_overrides(dxvk: bool) -> [(&'static str, Option<&'static str>); 2] {
+    [("version", Some("native,builtin")), ("d3d9", if dxvk { Some("native,builtin") } else { None })]
+}
+
+#[cfg(windows)]
+fn set_wine_app_overrides(dxvk: bool) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ};
+    let wide = |t: &str| -> Vec<u16> { t.encode_utf16().chain(Some(0)).collect() };
+    let sub = wide(&format!("Software\\Wine\\AppDefaults\\{}\\DllOverrides", GAME_EXE));
+    let mut key: HKEY = std::ptr::null_mut();
+    let status = unsafe { RegCreateKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, std::ptr::null(), REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, std::ptr::null(), &mut key, std::ptr::null_mut()) };
+    if status != ERROR_SUCCESS {
+        return Err(format!("RegCreateKeyExW {}", status));
+    }
+    let mut failed = None;
+    for (dll, value) in wine_app_overrides(dxvk) {
+        let name = wide(dll);
+        let status = match value {
+            Some(v) => {
+                let data = wide(v);
+                unsafe { RegSetValueExW(key, name.as_ptr(), 0, REG_SZ, data.as_ptr().cast(), (data.len() * 2) as u32) }
+            }
+            None => match unsafe { RegDeleteValueW(key, name.as_ptr()) } {
+                ERROR_FILE_NOT_FOUND => ERROR_SUCCESS,
+                other => other,
+            },
+        };
+        if status != ERROR_SUCCESS {
+            failed = Some(format!("{}: {}", dll, status));
+        }
+    }
+    unsafe { RegCloseKey(key) };
+    failed.map_or(Ok(()), Err)
 }
 
 #[cfg(windows)]
@@ -1950,9 +1982,10 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
         cmd.env("GRP_HISTORY_URL", base_url()).env("GRP_HISTORY_USER", hist_user).env("GRP_HISTORY_TOKEN", hist_token);
     }
     if let Some(wine) = wine_version() {
-        let overrides = wine_dll_overrides(dxvk);
-        log(&format!("running under Wine {}: the game gets WINEDLLOVERRIDES={}", wine, overrides));
-        cmd.env("WINEDLLOVERRIDES", overrides);
+        match set_wine_app_overrides(dxvk) {
+            Ok(()) => log(&format!("running under Wine {}: {} loads version.dll{} from its folder (AppDefaults DllOverrides)", wine, GAME_EXE, if dxvk { " and d3d9.dll" } else { "" })),
+            Err(e) => log(&format!("running under Wine {}: AppDefaults DllOverrides not written ({}), Wine may load its own version.dll", wine, e)),
+        }
     }
     let _port_hold = if std::env::var_os("GRP_KEEP_3074").is_some() { None } else {
         match std::net::UdpSocket::bind(("0.0.0.0", 3074)) {
@@ -2025,7 +2058,7 @@ pub fn run_game(game_dir: &Path, session: &str, progress: &dyn Fn(&str, f64), pl
     cmd.env("WINEPREFIX", &prefix)
         .env("GAMEID", "umu-default")
         .env("PROTONPATH", &c.proton)
-        .env("WINEDLLOVERRIDES", wine_dll_overrides(false))
+        .env("WINEDLLOVERRIDES", "version=n,b")
         .arg(&helper)
         .arg("--session")
         .arg(session)
@@ -2080,8 +2113,8 @@ mod tests {
 
     #[test]
     fn under_wine_the_game_loads_our_version_dll_and_dxvk_from_its_folder() {
-        assert_eq!(wine_dll_overrides(false), "version=n,b");
-        assert_eq!(wine_dll_overrides(true), "version=n,b;d3d9=n,b");
+        assert_eq!(wine_app_overrides(false), [("version", Some("native,builtin")), ("d3d9", None)]);
+        assert_eq!(wine_app_overrides(true), [("version", Some("native,builtin")), ("d3d9", Some("native,builtin"))]);
     }
 
     fn slot_fixture(name: &str) -> (PathBuf, SlotPatch) {
