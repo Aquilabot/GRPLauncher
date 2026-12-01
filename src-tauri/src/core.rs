@@ -1281,16 +1281,39 @@ fn fetch_client_dll(vault_key: &str, dll: &Path) -> Result<(), String> {
     Ok(())
 }
 
+const WEAPON_STATS: &str = "grp-weapon-stats.txt";
+const WEAPON_STATS_LIST: &str = "client/weapon-stats.txt";
+
+fn fetch_weapon_stats(vault_key: &str, file: &Path) -> Result<bool, String> {
+    fetch_weapon_stats_at(list_key()?.as_ref(), &format!("{}/files/{}/", base_url(), vault_key), file)
+}
+
+fn fetch_weapon_stats_at(key: Option<&[u8; 32]>, root: &str, file: &Path) -> Result<bool, String> {
+    let text = get_list_with(key, root, WEAPON_STATS_LIST, 10)?;
+    if std::fs::read(file).map(|b| b == text.as_bytes()).unwrap_or(false) {
+        return Ok(false);
+    }
+    let part = PathBuf::from(format!("{}.part", file.display()));
+    std::fs::write(&part, text.as_bytes()).map_err(|e| format!("{}: {}", part.display(), e))?;
+    std::fs::rename(&part, file).map_err(|e| format!("{}: {}", file.display(), e))?;
+    Ok(true)
+}
+
 fn set_client_mods(vault_key: Option<&str>, game_dir: &Path, mods: Option<ClientMods>, progress: &dyn Fn(&str, f64)) {
     let (dll, ini) = (game_dir.join(CLIENT_DLL), game_dir.join(CLIENT_INI));
     let Some(m) = mods else {
-        remove_files("client improvements off", &[dll.clone(), ini, PathBuf::from(format!("{}.part", dll.display()))]);
+        remove_files("client improvements off", &[dll.clone(), ini, PathBuf::from(format!("{}.part", dll.display())), game_dir.join(WEAPON_STATS)]);
         return;
     };
     if let Some(key) = vault_key {
         progress(tr("Comprobando mejoras del cliente...", "Checking client improvements..."), -1.0);
         if let Err(e) = fetch_client_dll(key, &dll) {
             log(&format!("client dll not updated: {}", e));
+        }
+        match fetch_weapon_stats(key, &game_dir.join(WEAPON_STATS)) {
+            Ok(true) => log("weapon stats file updated"),
+            Ok(false) => {}
+            Err(e) => log(&format!("weapon stats file not updated: {}", e)),
         }
     }
     let old = std::fs::read(&ini).map(|b| String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string()).unwrap_or_default();
@@ -2459,6 +2482,52 @@ mod tests {
             }
         });
         (base, requests)
+    }
+
+    fn serve_weapon_stats(body: String, sig: Option<String>) -> String {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let first = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string();
+                let found = if first.starts_with("GET /client/weapon-stats.txt.sig ") { sig.clone() }
+                            else if first.starts_with("GET /client/weapon-stats.txt ") { Some(body.clone()) } else { None };
+                let (st, b) = match &found { Some(t) => ("200 OK", t.as_bytes().to_vec()), None => ("404 Not Found", Vec::new()) };
+                let _ = stream.write_all(format!("HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", st, b.len()).as_bytes());
+                let _ = stream.write_all(&b);
+            }
+        });
+        base
+    }
+
+    #[test]
+    fn the_weapon_stats_file_is_written_only_with_the_publishers_signature() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let dir = std::env::temp_dir().join(format!("grp-weapon-stats-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(WEAPON_STATS);
+        let signer = SigningKey::from_bytes(&[7u8; 32]);
+        let key = signer.verifying_key().to_bytes();
+        let body = "V 1\nD 10 25 50\nW 25 85 50 70 0.9 0.5 1 1 5 89.25 55 77\n".to_string();
+        let good = hex::encode(signer.sign(format!("{}\n{}", WEAPON_STATS_LIST, body).as_bytes()).to_bytes());
+        let signed_as_client_version = hex::encode(signer.sign(format!("client/version.txt\n{}", body).as_bytes()).to_bytes());
+        let root = serve_weapon_stats(body.clone(), Some(signed_as_client_version));
+        assert!(fetch_weapon_stats_at(Some(&key), &root, &file).is_err());
+        assert!(!file.exists());
+        let root = serve_weapon_stats(body.clone(), None);
+        assert!(fetch_weapon_stats_at(Some(&key), &root, &file).is_err());
+        assert!(!file.exists());
+        let root = serve_weapon_stats(body.clone(), Some(good));
+        assert_eq!(fetch_weapon_stats_at(Some(&key), &root, &file), Ok(true));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), body);
+        assert_eq!(fetch_weapon_stats_at(Some(&key), &root, &file), Ok(false));
+        assert!(!dir.join(format!("{}.part", WEAPON_STATS)).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
