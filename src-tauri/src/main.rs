@@ -237,9 +237,9 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
         }
         if error.is_none() {
             let playing_app = app.clone();
-            let client = core::client_mods(core::client_mods_on(), &args.maxfps, &args.fov, args.focallength, args.replayui, args.killcam, &args.adsmult, &args.scopemult, [&args.sidebutton1, &args.sidebutton2]);
+            let client = core::client_mods(core::client_mods_on(), &args.maxfps, &args.fov, args.focallength, args.replayui, &args.adsmult, &args.scopemult, [&args.sidebutton1, &args.sidebutton2]);
             let mouse_sens = core::parse_mouse_sens(&args.mousesens);
-            let opts = core::PlayOptions { sync: true, width: args.width, height: args.height, windowed: args.windowed, mouse_sens, client, dxvk: args.dxvk, class_buttons: args.classbuttons, tunnel: args.tunnel, run: true };
+            let opts = core::PlayOptions { sync: true, width: args.width, height: args.height, windowed: args.windowed, mouse_sens, client, dxvk: args.dxvk, class_buttons: args.classbuttons, killcam: args.killcam, tunnel: args.tunnel, run: true };
             error = core::play(&args.name, &args.password, args.remember, std::path::Path::new(&args.gamedir), &opts, &progress, &move || {
                 let _ = playing_app.emit("playing", ());
             })
@@ -479,7 +479,7 @@ fn main() {
         let last = std::sync::Mutex::new(String::new());
         let saved = core::settings();
         let cm = saved_client_mods(&saved);
-        let client = core::client_mods(core::client_mods_on(), &cm.maxfps, &cm.fov, cm.focallength, cm.replayui, cm.killcam, &cm.adsmult, &cm.scopemult, [&cm.sidebuttons[0], &cm.sidebuttons[1]]);
+        let client = core::client_mods(core::client_mods_on(), &cm.maxfps, &cm.fov, cm.focallength, cm.replayui, &cm.adsmult, &cm.scopemult, [&cm.sidebuttons[0], &cm.sidebuttons[1]]);
         let mouse_sens = saved.get("mousesens").and_then(|v| core::parse_mouse_sens(v));
         let opts = core::PlayOptions {
             sync: !args.iter().any(|a| a == "--nosync"),
@@ -490,6 +490,7 @@ fn main() {
             client,
             dxvk: saved_dxvk(&saved),
             class_buttons: saved_class_buttons(&saved),
+            killcam: cm.killcam,
             tunnel: saved_tunnel(&saved),
             run: !args.iter().any(|a| a == "--prepare-only"),
         };
