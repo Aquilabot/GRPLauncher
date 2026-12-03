@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 34;
+pub const VERSION: u32 = 35;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -297,6 +297,43 @@ fn cached_session(name: &str) -> Option<(String, String)> {
 fn clear_session() {
     if let Ok(mut g) = session_cache().lock() {
         *g = None;
+    }
+}
+
+pub fn parse_killcam_pref(resp: &str) -> Option<bool> {
+    serde_json::from_str::<serde_json::Value>(resp).ok()?.get("killcam")?.as_bool()
+}
+
+pub fn sync_killcam_pref(user: &str, token: &str, local_killcam: bool) -> bool {
+    let dirty = settings().get("killcam_dirty").map(String::as_str) == Some("1");
+    let body = if dirty {
+        format!("name={}&token={}&killcam={}", escape(user), escape(token), if local_killcam { "1" } else { "0" })
+    } else {
+        format!("name={}&token={}", escape(user), escape(token))
+    };
+    let resp = post("/prefs", &body);
+    if let Some(val) = parse_killcam_pref(&resp) {
+        if dirty {
+            save_settings(&[("killcam", if val { "1" } else { "0" }.to_string()), ("killcam_dirty", "0".to_string())]);
+            log(&format!("prefs: pushed killcam={}", if val { "1" } else { "0" }));
+        } else {
+            save_settings(&[("killcam", if val { "1" } else { "0" }.to_string())]);
+            log(&format!("prefs: server killcam={}", if val { "1" } else { "0" }));
+        }
+        return val;
+    }
+    local_killcam
+}
+
+pub fn set_killcam_pref(on: bool) {
+    let val = if on { "1" } else { "0" };
+    save_settings(&[("killcam", val.to_string()), ("killcam_dirty", "1".to_string())]);
+    if let Some((stored, tok)) = session_cache().lock().ok().and_then(|g| g.clone()) {
+        let resp = post("/prefs", &format!("name={}&token={}&killcam={}", escape(&stored), escape(&tok), val));
+        if parse_killcam_pref(&resp).is_some() {
+            save_settings(&[("killcam_dirty", "0".to_string())]);
+            log(&format!("prefs: updated killcam={} on server", val));
+        }
     }
 }
 
@@ -1133,6 +1170,7 @@ pub struct ClientMods {
     pub fov: Option<u32>,
     pub focal_length: bool,
     pub replay_ui: bool,
+    pub killcam: bool,
     pub ads_mult: Option<f32>,
     pub scope_mult: Option<f32>,
     pub side_keys: [String; 2],
@@ -1184,12 +1222,13 @@ pub fn client_mods_on() -> bool {
     std::env::var_os("GRP_NO_CLIENT_MODS").is_none()
 }
 
-pub fn client_mods(on: bool, max_fps: &str, fov: &str, focal_length: bool, replay_ui: bool, ads_mult: &str, scope_mult: &str, side_keys: [&str; 2]) -> Option<ClientMods> {
+pub fn client_mods(on: bool, max_fps: &str, fov: &str, focal_length: bool, replay_ui: bool, killcam: bool, ads_mult: &str, scope_mult: &str, side_keys: [&str; 2]) -> Option<ClientMods> {
     on.then(|| ClientMods {
         max_fps: max_fps.trim().parse().ok(),
         fov: parse_fov(fov),
         focal_length,
         replay_ui,
+        killcam,
         ads_mult: parse_mult(ads_mult),
         scope_mult: parse_mult(scope_mult),
         side_keys: side_keys.map(parse_side_key),
@@ -1214,6 +1253,7 @@ fn format_client_ini(m: &ClientMods, old: &str) -> String {
         ("SideButton1", m.side_keys[0].clone()),
         ("SideButton2", m.side_keys[1].clone()),
         ("ReplayUi", if m.replay_ui { "1" } else { "0" }.to_string()),
+        ("Killcam", if m.killcam { "1" } else { "0" }.to_string()),
         ("Telemetry", if m.telemetry { "1" } else { "0" }.to_string()),
     ];
     merge_client_ini(old, &managed)
@@ -1766,7 +1806,8 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
     set_resolution(game_dir, o);
     set_mouse_sensitivity(game_dir, o.mouse_sens);
     let vault_key = if o.sync { a.get(3).copied() } else { None };
-    let client = o.client.clone().map(|mut m| { m.telemetry = crate::telemetry::on(); m });
+    let killcam = sync_killcam_pref(a[1], a[2], o.client.as_ref().map_or(true, |m| m.killcam));
+    let client = o.client.clone().map(|mut m| { m.telemetry = crate::telemetry::on(); m.killcam = killcam; m });
     set_client_mods(vault_key, game_dir, client, progress);
     #[cfg(windows)]
     set_dxvk(vault_key, game_dir, o.dxvk, progress);
@@ -2301,12 +2342,12 @@ mod tests {
 
     #[test]
     fn client_ini_keeps_what_the_launcher_does_not_manage() {
-        let m = client_mods(true, "144", "", false, false, "", "", ["", ""]).unwrap();
+        let m = client_mods(true, "144", "", false, false, true, "", "", ["", ""]).unwrap();
         let old = "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nmaxfps=60\r\nReplayToggle=F5\r\nMAXFPS=75\r\nReplayUi=1\r\n\r\n[Tail]\r\nx=y\r\n";
         let new = format_client_ini(&m, old);
         assert_eq!(
             new,
-            "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nMaxFps=144\r\nReplayToggle=F5\r\nReplayUi=0\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nTelemetry=1\r\n\r\n[Tail]\r\nx=y\r\n"
+            "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nMaxFps=144\r\nReplayToggle=F5\r\nReplayUi=0\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nKillcam=1\r\nTelemetry=1\r\n\r\n[Tail]\r\nx=y\r\n"
         );
         assert_eq!(format_client_ini(&m, &new), new, "a second pass changes nothing");
         let lf = format_client_ini(&m, "[Other]\nz=1\n");
@@ -2316,23 +2357,27 @@ mod tests {
 
     #[test]
     fn formats_client_ini_with_phase2_options() {
-        let m = client_mods(true, "144", "100", true, true, "1,25", "0.75", ["f", "Key_numpad1"]).unwrap();
+        let m = client_mods(true, "144", "100", true, true, false, "1,25", "0.75", ["f", "Key_numpad1"]).unwrap();
         assert_eq!(m.max_fps, Some(144));
         assert_eq!(m.fov, Some(100));
         assert!(m.focal_length);
         assert!(m.replay_ui);
+        assert!(!m.killcam);
         assert_eq!(m.ads_mult, Some(1.25));
         assert_eq!(m.scope_mult, Some(0.75));
         assert_eq!(
             format_client_ini(&m, ""),
-            "[Client]\r\nMaxFps=144\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=100\r\nFocalLengthScaling=1\r\nAdsMultiplier=1.25\r\nScopeMultiplier=0.75\r\nSideButton1=F\r\nSideButton2=Numpad1\r\nReplayUi=1\r\nTelemetry=1\r\n"
+            "[Client]\r\nMaxFps=144\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=100\r\nFocalLengthScaling=1\r\nAdsMultiplier=1.25\r\nScopeMultiplier=0.75\r\nSideButton1=F\r\nSideButton2=Numpad1\r\nReplayUi=1\r\nKillcam=0\r\nTelemetry=1\r\n"
         );
-        let def = client_mods(true, "", "", false, true, "", "", ["", "F13\r\nMaxFps=1"]).unwrap();
+        let def = client_mods(true, "", "", false, true, true, "", "", ["", "F13\r\nMaxFps=1"]).unwrap();
         assert_eq!(
             format_client_ini(&def, ""),
-            "[Client]\r\nMaxFps=\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nReplayUi=1\r\nTelemetry=1\r\n"
+            "[Client]\r\nMaxFps=\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nReplayUi=1\r\nKillcam=1\r\nTelemetry=1\r\n"
         );
-        assert_eq!(client_mods(false, "144", "100", true, true, "1.5", "0.5", ["F", "C"]), None);
+        assert_eq!(client_mods(false, "144", "100", true, true, true, "1.5", "0.5", ["F", "C"]), None);
+        assert_eq!(parse_killcam_pref(r#"{"killcam":false,"auto_disabled":true,"reason":"slow"}"#), Some(false));
+        assert_eq!(parse_killcam_pref(r#"{"killcam":true}"#), Some(true));
+        assert_eq!(parse_killcam_pref("ERR path"), None);
         let prev = std::env::var_os("GRP_NO_CLIENT_MODS");
         std::env::remove_var("GRP_NO_CLIENT_MODS");
         assert!(client_mods_on());

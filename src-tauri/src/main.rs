@@ -21,6 +21,7 @@ struct State {
     fov: String,
     focallength: bool,
     replayui: bool,
+    killcam: bool,
     adsmult: String,
     scopemult: String,
     sidebutton1: String,
@@ -40,6 +41,7 @@ struct SavedClientMods {
     fov: String,
     focallength: bool,
     replayui: bool,
+    killcam: bool,
     adsmult: String,
     scopemult: String,
     sidebuttons: [String; 2],
@@ -51,6 +53,7 @@ fn saved_client_mods(s: &std::collections::HashMap<String, String>) -> SavedClie
         fov: s.get("fov").cloned().unwrap_or_default(),
         focallength: s.get("focallength").map(|v| v == "1").unwrap_or(false),
         replayui: s.get("replayui").map_or(true, |v| v != "0"),
+        killcam: s.get("killcam").map_or(true, |v| v != "0"),
         adsmult: s.get("adsmult").cloned().unwrap_or_default(),
         scopemult: s.get("scopemult").cloned().unwrap_or_default(),
         sidebuttons: ["sidebutton1", "sidebutton2"].map(|k| s.get(k).map(|v| core::parse_side_key(v)).unwrap_or_default()),
@@ -85,6 +88,7 @@ fn get_state() -> State {
         fov: cm.fov,
         focallength: cm.focallength,
         replayui: cm.replayui,
+        killcam: cm.killcam,
         adsmult: cm.adsmult,
         scopemult: cm.scopemult,
         sidebutton1,
@@ -129,6 +133,11 @@ fn set_telemetry(on: bool) {
     core::save_settings(&[("telemetry", if on { "1" } else { "0" }.to_string())]);
 }
 
+#[tauri::command(async)]
+fn set_killcam(on: bool) {
+    core::set_killcam_pref(on);
+}
+
 #[derive(Deserialize)]
 struct PlayArgs {
     name: String,
@@ -152,6 +161,8 @@ struct PlayArgs {
     focallength: bool,
     #[serde(default = "yes")]
     replayui: bool,
+    #[serde(default = "yes")]
+    killcam: bool,
     #[serde(default)]
     adsmult: String,
     #[serde(default)]
@@ -196,6 +207,7 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
             ("fov", args.fov.clone()),
             ("focallength", if args.focallength { "1" } else { "0" }.to_string()),
             ("replayui", if args.replayui { "1" } else { "0" }.to_string()),
+            ("killcam", if args.killcam { "1" } else { "0" }.to_string()),
             ("adsmult", args.adsmult.clone()),
             ("scopemult", args.scopemult.clone()),
             ("sidebutton1", core::parse_side_key(&args.sidebutton1)),
@@ -225,13 +237,15 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
         }
         if error.is_none() {
             let playing_app = app.clone();
-            let client = core::client_mods(core::client_mods_on(), &args.maxfps, &args.fov, args.focallength, args.replayui, &args.adsmult, &args.scopemult, [&args.sidebutton1, &args.sidebutton2]);
+            let client = core::client_mods(core::client_mods_on(), &args.maxfps, &args.fov, args.focallength, args.replayui, args.killcam, &args.adsmult, &args.scopemult, [&args.sidebutton1, &args.sidebutton2]);
             let mouse_sens = core::parse_mouse_sens(&args.mousesens);
             let opts = core::PlayOptions { sync: true, width: args.width, height: args.height, windowed: args.windowed, mouse_sens, client, dxvk: args.dxvk, class_buttons: args.classbuttons, tunnel: args.tunnel, run: true };
             error = core::play(&args.name, &args.password, args.remember, std::path::Path::new(&args.gamedir), &opts, &progress, &move || {
                 let _ = playing_app.emit("playing", ());
             })
             .err();
+            let synced_kc = core::settings().get("killcam").map_or(true, |v| v != "0");
+            let _ = app.emit("killcam", synced_kc);
         }
         let _ = app.emit("done", Done { error, need_invite });
     });
@@ -465,7 +479,7 @@ fn main() {
         let last = std::sync::Mutex::new(String::new());
         let saved = core::settings();
         let cm = saved_client_mods(&saved);
-        let client = core::client_mods(core::client_mods_on(), &cm.maxfps, &cm.fov, cm.focallength, cm.replayui, &cm.adsmult, &cm.scopemult, [&cm.sidebuttons[0], &cm.sidebuttons[1]]);
+        let client = core::client_mods(core::client_mods_on(), &cm.maxfps, &cm.fov, cm.focallength, cm.replayui, cm.killcam, &cm.adsmult, &cm.scopemult, [&cm.sidebuttons[0], &cm.sidebuttons[1]]);
         let mouse_sens = saved.get("mousesens").and_then(|v| core::parse_mouse_sens(v));
         let opts = core::PlayOptions {
             sync: !args.iter().any(|a| a == "--nosync"),
@@ -509,7 +523,7 @@ fn main() {
     }
     if let Err(e) = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![get_state, set_lang, open_link, get_notes, mark_notes_seen, get_history, sign_out, set_telemetry, play, pick_folder, reset_password, change_password, new_recovery_key])
+        .invoke_handler(tauri::generate_handler![get_state, set_lang, open_link, get_notes, mark_notes_seen, get_history, sign_out, set_telemetry, set_killcam, play, pick_folder, reset_password, change_password, new_recovery_key])
         .run(tauri::generate_context!())
     {
         let msg = e.to_string();

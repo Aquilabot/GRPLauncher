@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const tauri = window.__TAURI__;
-const PREVIEW = { version: 0, name: '', gamedir: 'C:\\Users\\tu\\AppData\\Local\\GRP\\Ghost Recon Phantoms', resolution: 'auto', windowed: false, mousesens: '', maxfps: '', fov: '', focallength: false, replayui: true, adsmult: '', scopemult: '', sidebutton1: '', sidebutton2: '', dxvk: true, classbuttons: true, tunnel: false, server: '56.127.0.17', lang: '', remember: true, keptname: '', telemetry: true };
+const PREVIEW = { version: 0, name: '', gamedir: 'C:\\Users\\tu\\AppData\\Local\\GRP\\Ghost Recon Phantoms', resolution: 'auto', windowed: false, mousesens: '', maxfps: '', fov: '', focallength: false, replayui: true, killcam: true, adsmult: '', scopemult: '', sidebutton1: '', sidebutton2: '', dxvk: true, classbuttons: true, tunnel: false, server: '56.127.0.17', lang: '', remember: true, keptname: '', telemetry: true };
 const PREVIEW_NOTES = { seen: 25, notes: [
   { id: 26, date: '2026-11-23', tag: 'servidor', title: 'Bots más naturales', items: ['Los bots se mueven más como un jugador: corren y esprintan a velocidad de jugador, trepan y caen en vez de cambiar de altura de golpe.', 'Ya no se meten dentro de los muros ni se quedan quietos cuando les disparan.'] },
   { id: 25, date: '2026-11-23', tag: 'juego', title: 'Cajas sorpresa y control del ratón', items: ['Ya funcionan las cajas sorpresa (Mystery Boxes) en la tienda.', 'Campo de visión configurable de 70° a 110° y multiplicadores propios para apuntar.'] },
@@ -49,7 +49,7 @@ const TEXT = {
     'mode.Conquest': 'Conquista', 'mode.Holdout': 'Resistencia', 'mode.Onslaught': 'Asalto',
     'set.game': 'Juego', 'set.gamedir': 'Carpeta del juego', 'set.browse': 'Examinar', 'set.gamedir.hint': 'Si el juego no está en esta carpeta, se descargará aquí (~4 GB).',
     'set.resolution': 'Resolución', 'set.windowed': 'En ventana', 'set.res.auto': 'Automática ({w} × {h})',
-    'set.dxvk': 'Vulkan (DXVK)', 'set.on': 'Activado', 'set.dxvk.hint': 'Si tu gráfica no soporta Vulkan 1.3 o el juego falla al abrir, vuelve a DirectX 9 automáticamente.', 'set.dxvk.linux': 'En Linux el juego ya usa Vulkan con el DXVK de Proton.', 'set.classbuttons': 'Botones de clase', 'set.classbuttons.hint': 'ASSAULT, RECON y SUPPORT en la pantalla de despliegue, para cambiar de clase en plena partida.', 'set.tunnel': 'Túnel cifrado (pruebas)', 'set.tunnel.hint': 'Cifra el tráfico UDP del juego con el relé del servidor. Si no responde al abrir, vuelve a conexión directa.',
+    'set.dxvk': 'Vulkan (DXVK)', 'set.on': 'Activado', 'set.dxvk.hint': 'Si tu gráfica no soporta Vulkan 1.3 o el juego falla al abrir, vuelve a DirectX 9 automáticamente.', 'set.dxvk.linux': 'En Linux el juego ya usa Vulkan con el DXVK de Proton.', 'set.classbuttons': 'Botones de clase', 'set.classbuttons.hint': 'ASSAULT, RECON y SUPPORT en la pantalla de despliegue, para cambiar de clase en plena partida.', 'set.killcam': 'Killcam', 'set.killcam.hint': 'Muestra los últimos segundos de quien te eliminó. También puedes cambiarla en el chat con /killcam on|off.', 'set.tunnel': 'Túnel cifrado (pruebas)', 'set.tunnel.hint': 'Cifra el tráfico UDP del juego con el relé del servidor. Si no responde al abrir, vuelve a conexión directa.',
     'set.mouse': 'Ratón', 'set.sens': 'Sensibilidad exacta', 'set.sens.placeholder': 'Sin cambios (usa la del juego)', 'set.calc': 'Calcular', 'set.calc.close': 'Cerrar',
     'set.sens.hint': 'Valor interno exacto, sin los saltos de 0,05 del menú. Déjalo vacío para usar el ajuste del juego.',
     'calc.from': 'Convertir desde', 'calc.cm360': 'cm por giro (360°)', 'calc.dpi': 'DPI del ratón', 'calc.apply': 'Aplicar', 'calc.in': 'Sensibilidad en {game}',
@@ -97,7 +97,7 @@ const TEXT = {
     'mode.Conquest': 'Conquest', 'mode.Holdout': 'Holdout', 'mode.Onslaught': 'Onslaught',
     'set.game': 'Game', 'set.gamedir': 'Game folder', 'set.browse': 'Browse', 'set.gamedir.hint': 'Downloads the game here if missing (~4 GB).',
     'set.resolution': 'Resolution', 'set.windowed': 'Windowed', 'set.res.auto': 'Auto ({w} × {h})',
-    'set.dxvk': 'Vulkan (DXVK)', 'set.on': 'Enabled', 'set.dxvk.hint': 'Automatically falls back to DirectX 9 if your GPU lacks Vulkan 1.3 or fails to launch.', 'set.dxvk.linux': 'On Linux, the game already runs on Vulkan through Proton’s DXVK.', 'set.classbuttons': 'Class buttons', 'set.classbuttons.hint': 'ASSAULT, RECON and SUPPORT on the deployment screen, to change class mid-match.', 'set.tunnel': 'Encrypted tunnel (beta)', 'set.tunnel.hint': 'Encrypts game UDP traffic through the server’s relay. Falls back to direct connection if unavailable.',
+    'set.dxvk': 'Vulkan (DXVK)', 'set.on': 'Enabled', 'set.dxvk.hint': 'Automatically falls back to DirectX 9 if your GPU lacks Vulkan 1.3 or fails to launch.', 'set.dxvk.linux': 'On Linux, the game already runs on Vulkan through Proton’s DXVK.', 'set.classbuttons': 'Class buttons', 'set.classbuttons.hint': 'ASSAULT, RECON and SUPPORT on the deployment screen, to change class mid-match.', 'set.killcam': 'Killcam', 'set.killcam.hint': 'Shows the last seconds of who killed you. You can also toggle it in chat with /killcam on|off.', 'set.tunnel': 'Encrypted tunnel (beta)', 'set.tunnel.hint': 'Encrypts game UDP traffic through the server’s relay. Falls back to direct connection if unavailable.',
     'set.mouse': 'Mouse', 'set.sens': 'Exact sensitivity', 'set.sens.placeholder': 'Default (in-game setting)', 'set.calc': 'Convert', 'set.calc.close': 'Close',
     'set.sens.hint': 'Exact internal value, bypassing the 0.05 in-game slider steps. Leave blank to keep your in-game setting.',
     'calc.from': 'Convert from', 'calc.cm360': 'cm / 360°', 'calc.dpi': 'Mouse DPI', 'calc.apply': 'Apply', 'calc.in': 'Sensitivity in {game}',
@@ -565,7 +565,7 @@ $('form').addEventListener('submit', async (ev) => {
   const [w, h] = res === 'auto' ? [screenW, screenH] : res.split('x').map(Number);
   setBusy(true);
   setStatus(t('msg.connecting'));
-  await invoke('play', { args: { name, password, remember: $('remember').checked, create: creating, invite: creating && invite ? invite : null, gamedir: $('gamedir').value.trim(), resolution: res, width: w, height: h, windowed: $('windowed').checked, mousesens: $('mousesens').value.trim(), maxfps: $('maxfps').value, fov: fovValue(), focallength: $('focallength').checked, replayui: $('replayui').checked, adsmult: $('adsmult').value.trim(), scopemult: $('scopemult').value.trim(), sidebutton1: $('sidebutton1').value, sidebutton2: $('sidebutton2').value, dxvk: $('dxvk').checked, classbuttons: $('classbuttons').checked, tunnel: $('tunnel').checked } });
+  await invoke('play', { args: { name, password, remember: $('remember').checked, create: creating, invite: creating && invite ? invite : null, gamedir: $('gamedir').value.trim(), resolution: res, width: w, height: h, windowed: $('windowed').checked, mousesens: $('mousesens').value.trim(), maxfps: $('maxfps').value, fov: fovValue(), focallength: $('focallength').checked, replayui: $('replayui').checked, killcam: $('killcam').checked, adsmult: $('adsmult').value.trim(), scopemult: $('scopemult').value.trim(), sidebutton1: $('sidebutton1').value, sidebutton2: $('sidebutton2').value, dxvk: $('dxvk').checked, classbuttons: $('classbuttons').checked, tunnel: $('tunnel').checked } });
 });
 
 const PREVIEW_LINKS = { status: 'https://grp.limacashout.pro/status/', source: 'https://github.com/Aquilabot/GRPLauncher', support: 'https://ko-fi.com/aquilabot' };
@@ -575,6 +575,7 @@ for (const b of document.querySelectorAll('.ext')) b.addEventListener('click', (
 });
 
 $('telemetry').addEventListener('change', () => invoke('set_telemetry', { on: $('telemetry').checked }).catch(() => {}));
+$('killcam').addEventListener('change', () => invoke('set_killcam', { on: $('killcam').checked }).catch(() => {}));
 
 const NOTES_PER_PAGE = 5;
 let notesTop = 0, notesSeen = 0, notesShown = [], notesPage = 0;
@@ -844,6 +845,7 @@ $('form').addEventListener('submit', markNotesSeen);
 
 listen('status', (e) => setStatus(e.payload.text, e.payload.fraction));
 listen('recovery', (e) => showRecovery(e.payload));
+listen('killcam', (e) => { $('killcam').checked = e.payload !== false; });
 listen('playing', () => {
   if (!$('recoveryBox').hidden) { minimizeWhenSaved = true; return; }
   if (tauri) tauri.window.getCurrentWindow().minimize();
@@ -879,6 +881,7 @@ listen('done', (e) => {
   fillMaxFps(s.maxfps);
   $('focallength').checked = !!s.focallength;
   $('replayui').checked = s.replayui !== false;
+  $('killcam').checked = s.killcam !== false;
   $('adsmult').value = s.adsmult || '';
   $('scopemult').value = s.scopemult || '';
   fillSideKey('sidebutton1', s.sidebutton1);
