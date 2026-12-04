@@ -568,7 +568,7 @@ $('form').addEventListener('submit', async (ev) => {
   await invoke('play', { args: { name, password, remember: $('remember').checked, create: creating, invite: creating && invite ? invite : null, gamedir: $('gamedir').value.trim(), resolution: res, width: w, height: h, windowed: $('windowed').checked, mousesens: $('mousesens').value.trim(), maxfps: $('maxfps').value, fov: fovValue(), focallength: $('focallength').checked, replayui: $('replayui').checked, killcam: $('killcam').checked, adsmult: $('adsmult').value.trim(), scopemult: $('scopemult').value.trim(), sidebutton1: $('sidebutton1').value, sidebutton2: $('sidebutton2').value, dxvk: $('dxvk').checked, classbuttons: $('classbuttons').checked, tunnel: $('tunnel').checked } });
 });
 
-const PREVIEW_LINKS = { status: 'https://grp.limacashout.pro/status/', source: 'https://github.com/Aquilabot/GRPLauncher', support: 'https://ko-fi.com/aquilabot' };
+const PREVIEW_LINKS = { status: 'https://grp.limacashout.pro/status/', discord: 'https://discord.gg/mQGRmTrkX', source: 'https://github.com/Aquilabot/GRPLauncher', support: 'https://ko-fi.com/aquilabot' };
 for (const b of document.querySelectorAll('.ext')) b.addEventListener('click', () => {
   if (tauri) invoke('open_link', { which: b.dataset.url }).catch(() => {});
   else window.open(PREVIEW_LINKS[b.dataset.url], '_blank', 'noopener');

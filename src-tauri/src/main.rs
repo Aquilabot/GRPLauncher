@@ -115,6 +115,7 @@ fn set_lang(lang: String) {
 fn open_link(which: String) {
     let url = match which.as_str() {
         "status" => "https://grp.limacashout.pro/status/",
+        "discord" => "https://discord.gg/mQGRmTrkX",
         "source" => "https://github.com/Aquilabot/GRPLauncher",
         "support" => "https://ko-fi.com/aquilabot",
         _ => return,
