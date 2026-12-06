@@ -26,6 +26,7 @@ pub fn send_soon(game_dir: PathBuf, name: String, token: String, delay: Duration
 
 const VRAM_MARK: &[u8] = b"Out of video memory";
 const VRAM_MIN: usize = 3;
+const FOREIGN_ENV: &[u8] = b"phantomsreignited.net";
 
 pub fn video_memory_failure(game_dir: &Path, since: SystemTime) -> bool {
     let Ok(entries) = std::fs::read_dir(game_dir.join("BloombergReports")) else { return false };
@@ -170,6 +171,13 @@ fn dump_for(report: &Path) -> Option<PathBuf> {
     ["dmp.gz", "dmp"].iter().map(|ext| report.with_file_name(format!("{}.{}", stem, ext))).find(|p| p.is_file())
 }
 
+fn is_foreign_report(path: &Path) -> bool {
+    let Ok(f) = std::fs::File::open(path) else { return false };
+    let mut buf = Vec::new();
+    let _ = f.take(MAX_FILE).read_to_end(&mut buf);
+    contains(&buf, FOREIGN_ENV)
+}
+
 fn pending(game_dir: &Path, sent: &[String], now: SystemTime) -> Vec<Report> {
     let mut out = Vec::new();
     for (dir, bloomberg) in [(game_dir.join("BloombergReports"), true), (game_dir.to_path_buf(), false)] {
@@ -184,6 +192,9 @@ fn pending(game_dir: &Path, sent: &[String], now: SystemTime) -> Vec<Report> {
                 continue;
             }
             let report = e.path();
+            if bloomberg && is_foreign_report(&report) {
+                continue;
+            }
             out.push(Report { dump: dump_for(&report), report, modified });
         }
     }
@@ -379,9 +390,11 @@ mod tests {
         std::fs::create_dir_all(&bb).unwrap();
         let a = "Exception_0x50fe8a5_2026_11_29_12h19m19s__report.breport";
         let b = "Exception_0x50fe8a5_2026_11_28_10h00m00s__report.breport";
+        let foreign = "Exception_0x3c6102bf_2026_12_02_18h43m09s__report.breport";
         for f in [a, b, "Exception_0x50fe8a5_2026_11_29_12h19m19s__.dmp.gz", "Stats_0x65db2199_2026_11_26_22h09m40s__report.breport"] {
             std::fs::write(bb.join(f), b"x").unwrap();
         }
+        std::fs::write(bb.join(foreign), b"BIN8 Environment: rendezvous.phantomsreignited.net.").unwrap();
         std::fs::write(dir.join("Exception_2026_11_29.txt"), b"x").unwrap();
         std::fs::write(dir.join("grp-client.log"), b"x").unwrap();
         let found = pending(&dir, &[b.to_string()], SystemTime::now());
