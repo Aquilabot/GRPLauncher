@@ -5,9 +5,25 @@ use std::sync::OnceLock;
 const SALT: &str = "grp-machine-1";
 const INSTALL_FILE: &str = "install-id";
 
+const JUNK: &[&str] = &[
+    "to be filled by o.e.m.", "default string", "system serial number", "base board serial number",
+    "chassis serial number", "not specified", "not applicable", "not available", "none", "null", "n/a", "o.e.m.",
+    "oem", "0123456789", "123456789", "1234567890", "serial", "invalid",
+];
+
+pub fn plausible(value: &str) -> bool {
+    let v = value.trim().to_ascii_lowercase();
+    if v.len() < 4 || JUNK.contains(&v.as_str()) {
+        return false;
+    }
+    let first = v.chars().find(|c| c.is_ascii_alphanumeric());
+    let Some(first) = first else { return false };
+    !v.chars().filter(|c| c.is_ascii_alphanumeric()).all(|c| c == first || c == '0' || c == 'f')
+}
+
 pub fn hash(kind: &str, value: &str) -> Option<String> {
     let v = value.trim().to_ascii_lowercase();
-    if v.is_empty() || v.chars().all(|c| c == '0' || c == 'f' || c == '-') {
+    if !plausible(&v) {
         return None;
     }
     let mut h = Sha256::new();
@@ -15,31 +31,73 @@ pub fn hash(kind: &str, value: &str) -> Option<String> {
     Some(h.finalize().iter().map(|b| format!("{:02x}", b)).collect())
 }
 
-pub fn smbios_uuid(table: &[u8]) -> Option<String> {
+#[derive(Default, Debug, PartialEq)]
+pub struct Smbios {
+    pub uuid: Option<String>,
+    pub system_serial: Option<String>,
+    pub board_serial: Option<String>,
+}
+
+fn smbios_string(table: &[u8], strings_at: usize, index: u8) -> Option<String> {
+    if index == 0 {
+        return None;
+    }
+    let mut at = strings_at;
+    for n in 1..=index {
+        let end = at + table.get(at..)?.iter().position(|&b| b == 0)?;
+        if end == at {
+            return None;
+        }
+        if n == index {
+            return Some(String::from_utf8_lossy(&table[at..end]).trim().to_string());
+        }
+        at = end + 1;
+    }
+    None
+}
+
+pub fn smbios(table: &[u8]) -> Smbios {
+    let mut out = Smbios::default();
     let mut at = 8usize;
     while at + 4 <= table.len() {
         let kind = table[at];
         let len = table[at + 1] as usize;
-        if len < 4 || at + len > table.len() {
-            return None;
+        if len < 4 || at + len > table.len() || kind == 127 {
+            break;
         }
+        let strings_at = at + len;
         if kind == 1 && len >= 0x18 {
             let u = &table[at + 8..at + 0x18];
-            return Some(format!(
+            out.uuid = Some(format!(
                 "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
                 u[3], u[2], u[1], u[0], u[5], u[4], u[7], u[6], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]
             ));
+            out.system_serial = smbios_string(table, strings_at, table[at + 7]);
         }
-        if kind == 127 {
-            return None;
+        if kind == 2 && len >= 8 {
+            out.board_serial = smbios_string(table, strings_at, table[at + 7]);
         }
-        let mut end = at + len;
+        let mut end = strings_at;
         while end + 1 < table.len() && !(table[end] == 0 && table[end + 1] == 0) {
             end += 1;
         }
         at = end + 2;
     }
-    None
+    out
+}
+
+pub fn physical_mac(bytes: &[u8]) -> Option<String> {
+    if bytes.len() != 6 || bytes[0] & 0x03 != 0 || bytes.iter().all(|&b| b == 0) {
+        return None;
+    }
+    Some(bytes.iter().map(|b| format!("{:02x}", b)).collect::<Vec<_>>().join(":"))
+}
+
+pub fn virtual_adapter(description: &str) -> bool {
+    let d = description.to_ascii_lowercase();
+    ["virtual", "vpn", "tap-", "tap ", "tunnel", "hyper-v", "vmware", "virtualbox", "wireguard", "loopback", "wintun", "zerotier", "tailscale", "hamachi", "bluetooth", "wan miniport"]
+        .iter()
+        .any(|w| d.contains(w))
 }
 
 pub fn install_id(dir: &Path) -> Option<String> {
@@ -100,8 +158,23 @@ fn sources() -> Vec<(&'static str, String)> {
         if let Some(g) = crate::read_reg_sz(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", "MachineGuid", KEY_READ | KEY_WOW64_64KEY) {
             v.push(("machineguid", g));
         }
-        if let Some(u) = firmware_table().as_deref().and_then(smbios_uuid) {
-            v.push(("smbios", u));
+        if let Some(t) = firmware_table() {
+            let b = smbios(&t);
+            if let Some(u) = b.uuid {
+                v.push(("smbios", u));
+            }
+            if let Some(x) = b.system_serial {
+                v.push(("system-serial", x));
+            }
+            if let Some(x) = b.board_serial {
+                v.push(("board-serial", x));
+            }
+        }
+        if let Some(x) = disk_serial() {
+            v.push(("disk", x));
+        }
+        for m in macs() {
+            v.push(("mac", m));
         }
     }
     #[cfg(not(windows))]
@@ -109,14 +182,119 @@ fn sources() -> Vec<(&'static str, String)> {
         if let Ok(s) = std::fs::read_to_string("/etc/machine-id") {
             v.push(("machine-id", s));
         }
-        if let Ok(s) = std::fs::read_to_string("/sys/class/dmi/id/product_uuid") {
-            v.push(("smbios", s));
+        for (kind, file) in [("smbios", "product_uuid"), ("system-serial", "product_serial"), ("board-serial", "board_serial")] {
+            if let Ok(s) = std::fs::read_to_string(format!("/sys/class/dmi/id/{}", file)) {
+                v.push((kind, s));
+            }
+        }
+        if let Some(x) = linux_disk_serial() {
+            v.push(("disk", x));
+        }
+        for m in linux_macs() {
+            v.push(("mac", m));
         }
     }
     if let Some(s) = install_id(&crate::core::data_dir()) {
         v.push(("install", s));
     }
     v
+}
+
+#[cfg(not(windows))]
+fn linux_disk_serial() -> Option<String> {
+    let mut names: Vec<String> = std::fs::read_dir("/sys/block").ok()?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    names.sort();
+    names
+        .into_iter()
+        .filter(|n| !["loop", "ram", "zram", "dm-", "sr", "md"].iter().any(|p| n.starts_with(p)))
+        .find_map(|n| std::fs::read_to_string(format!("/sys/block/{}/device/serial", n)).ok().filter(|s| plausible(s)))
+}
+
+#[cfg(not(windows))]
+fn linux_macs() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Ok(dir) = std::fs::read_dir("/sys/class/net") else { return out };
+    for e in dir.filter_map(|e| e.ok()) {
+        let p = e.path();
+        if !p.join("device").exists() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(p.join("address")) else { continue };
+        let bytes: Vec<u8> = text.trim().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
+        if let Some(m) = physical_mac(&bytes) {
+            out.push(m);
+        }
+    }
+    out.sort();
+    out.truncate(2);
+    out
+}
+
+#[cfg(windows)]
+fn disk_serial() -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002d_1400;
+    let path: Vec<u16> = r"\\.\PhysicalDrive0".encode_utf16().chain(Some(0)).collect();
+    let h = unsafe { CreateFileW(path.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut()) };
+    if h == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let query = [0u8; 12];
+    let mut buf = vec![0u8; 1024];
+    let mut got = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, query.as_ptr().cast(), query.len() as u32, buf.as_mut_ptr().cast(), buf.len() as u32, &mut got, std::ptr::null_mut())
+    };
+    unsafe { CloseHandle(h) };
+    if ok == 0 || (got as usize) < 28 {
+        return None;
+    }
+    buf.truncate(got as usize);
+    storage_serial(&buf)
+}
+
+pub fn storage_serial(descriptor: &[u8]) -> Option<String> {
+    let off = u32::from_le_bytes(descriptor.get(24..28)?.try_into().ok()?) as usize;
+    if off == 0 || off >= descriptor.len() {
+        return None;
+    }
+    let end = off + descriptor[off..].iter().position(|&b| b == 0).unwrap_or(descriptor.len() - off);
+    let s = String::from_utf8_lossy(&descriptor[off..end]).trim().to_string();
+    plausible(&s).then_some(s)
+}
+
+#[cfg(windows)]
+fn macs() -> Vec<String> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersInfo, IP_ADAPTER_INFO};
+    let mut out: Vec<String> = Vec::new();
+    let mut size = 0u32;
+    unsafe { GetAdaptersInfo(std::ptr::null_mut(), &mut size) };
+    if size == 0 || size > 1 << 20 {
+        return out;
+    }
+    let mut buf = vec![0u64; (size as usize + 7) / 8];
+    let first = buf.as_mut_ptr() as *mut IP_ADAPTER_INFO;
+    if unsafe { GetAdaptersInfo(first, &mut size) } != 0 {
+        return out;
+    }
+    let mut p = first;
+    while !p.is_null() {
+        let a = unsafe { &*p };
+        let desc: Vec<u8> = a.Description.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+        let n = (a.AddressLength as usize).min(8);
+        if (a.Type == 6 || a.Type == 71) && !virtual_adapter(&String::from_utf8_lossy(&desc)) {
+            if let Some(m) = physical_mac(&a.Address[..n]) {
+                out.push(m);
+            }
+        }
+        p = a.Next;
+    }
+    out.sort();
+    out.dedup();
+    out.truncate(2);
+    out
 }
 
 #[cfg(windows)]
@@ -162,9 +340,63 @@ mod tests {
         t.extend_from_slice(&sys);
         t.extend_from_slice(b"Maker\0\0");
         t.extend_from_slice(&[127, 4, 0, 0, 0, 0]);
-        assert_eq!(Some("00112233-4455-6677-8899-aabbccddeeff".to_string()), smbios_uuid(&t));
-        assert_eq!(None, smbios_uuid(&t[..10]));
-        assert_eq!(None, smbios_uuid(&[0u8; 8]));
+        assert_eq!(Some("00112233-4455-6677-8899-aabbccddeeff".to_string()), smbios(&t).uuid);
+        assert_eq!(None, smbios(&t[..10]).uuid);
+        assert_eq!(None, smbios(&[0u8; 8]).uuid);
+    }
+
+    #[test]
+    fn smbios_reads_the_system_and_board_serials_from_their_strings() {
+        let mut t = vec![0u8; 8];
+        let mut sys = vec![1u8, 0x1b, 1, 0, 1, 2, 3, 4];
+        sys.extend_from_slice(&[0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]);
+        sys.extend_from_slice(&[0, 0, 0]);
+        t.extend_from_slice(&sys);
+        t.extend_from_slice(b"Maker\0Model\0v1\0SYS-77Q\0\0");
+        t.extend_from_slice(&[2, 8, 2, 0, 1, 2, 3, 2]);
+        t.extend_from_slice(b"Maker\0BRD-9X1\0\0");
+        t.extend_from_slice(&[127, 4, 0, 0, 0, 0]);
+        let b = smbios(&t);
+        assert_eq!(Some("00112233-4455-6677-8899-aabbccddeeff".to_string()), b.uuid);
+        assert_eq!(Some("SYS-77Q".to_string()), b.system_serial);
+        assert_eq!(Some("BRD-9X1".to_string()), b.board_serial);
+        assert_eq!(Smbios::default(), smbios(&[0u8; 8]));
+    }
+
+    #[test]
+    fn junk_and_blank_serials_are_not_ids() {
+        for junk in ["To be filled by O.E.M.", "Default string", "0000000000", "FFFF-FFFF", "abc", "    ", "11111111", "N/A"] {
+            assert!(!plausible(junk), "{}", junk);
+            assert_eq!(None, hash("board-serial", junk));
+        }
+        assert!(plausible("BRD-9X1"));
+        assert!(plausible("S4EVNX0N123456"));
+    }
+
+    #[test]
+    fn physical_macs_skip_random_multicast_and_virtual_adapters() {
+        assert_eq!(Some("00:1a:2b:3c:4d:5e".to_string()), physical_mac(&[0x00, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e]));
+        assert_eq!(None, physical_mac(&[0x02, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e]));
+        assert_eq!(None, physical_mac(&[0x01, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e]));
+        assert_eq!(None, physical_mac(&[0; 6]));
+        assert_eq!(None, physical_mac(&[0x00, 0x1a, 0x2b]));
+        assert!(virtual_adapter("Hyper-V Virtual Ethernet Adapter"));
+        assert!(virtual_adapter("TAP-Windows Adapter V9"));
+        assert!(virtual_adapter("WireGuard Tunnel"));
+        assert!(!virtual_adapter("Realtek PCIe GbE Family Controller"));
+        assert!(!virtual_adapter("Intel(R) Wi-Fi 6 AX201 160MHz"));
+    }
+
+    #[test]
+    fn storage_serial_reads_the_offset_the_descriptor_gives() {
+        let mut d = vec![0u8; 40];
+        d[24..28].copy_from_slice(&32u32.to_le_bytes());
+        d.truncate(32);
+        d.extend_from_slice(b"  S4EVNX0N123456 \0");
+        assert_eq!(Some("S4EVNX0N123456".to_string()), storage_serial(&d));
+        d[24..28].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(None, storage_serial(&d));
+        assert_eq!(None, storage_serial(&[0u8; 10]));
     }
 
     #[test]

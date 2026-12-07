@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 40;
+pub const VERSION: u32 = 41;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -1807,6 +1807,7 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
     let vault_key = if o.sync { a.get(3).copied() } else { None };
     let _ = sync_killcam_pref(a[1], a[2], o.killcam);
     let client = o.client.clone().map(|mut m| { m.telemetry = crate::telemetry::on(); m });
+    let mods_off = client.is_none();
     set_client_mods(vault_key, game_dir, client, progress);
     #[cfg(windows)]
     set_dxvk(vault_key, game_dir, o.dxvk, progress);
@@ -1815,6 +1816,10 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
     if !o.run {
         log("prepared, not started (--prepare-only)");
         return Ok(());
+    }
+    if mods_off {
+        log("not started: client improvements off (GRP_NO_CLIENT_MODS)");
+        return Err(tr("Las mejoras del cliente son obligatorias para jugar.", "Client improvements are required to play.").to_string());
     }
     let started = std::time::SystemTime::now();
     let integrity_watch = crate::integrity::Watcher::start(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string());
