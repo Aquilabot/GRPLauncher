@@ -2,6 +2,7 @@
 
 mod core;
 mod crash;
+mod integrity;
 mod telemetry;
 mod notes;
 mod pipe;

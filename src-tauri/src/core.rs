@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 37;
+pub const VERSION: u32 = 38;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -1790,6 +1790,7 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
     }
     crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
     crate::telemetry::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(8), Some(std::time::SystemTime::now()));
+    crate::integrity::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(10), Some(std::time::SystemTime::now()));
     let class_patches = if o.sync && a.len() >= 4 { fetch_slot_patches_from(a[3], "ui.txt") } else { Vec::new() };
     let profile_patches = if o.sync && a.len() >= 4 { fetch_slot_patches_from(a[3], "ui-profile.txt") } else { Vec::new() };
     let mut all_patches: Vec<SlotPatch> = Vec::with_capacity(class_patches.len() + profile_patches.len());
@@ -1816,7 +1817,9 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
         return Ok(());
     }
     let started = std::time::SystemTime::now();
+    let integrity_watch = crate::integrity::Watcher::start(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string());
     let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), o.tunnel, progress, playing);
+    integrity_watch.finish();
     let r = match r {
         Ok(()) if crate::crash::video_memory_failure(game_dir, started) => {
             log("game closed: out of video memory");
