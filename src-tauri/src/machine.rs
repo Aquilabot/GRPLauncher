@@ -176,6 +176,9 @@ fn sources() -> Vec<(&'static str, String)> {
         for m in macs() {
             v.push(("mac", m));
         }
+        for g in nvidia_uuids() {
+            v.push(("gpu", g));
+        }
     }
     #[cfg(not(windows))]
     {
@@ -192,6 +195,17 @@ fn sources() -> Vec<(&'static str, String)> {
         }
         for m in linux_macs() {
             v.push(("mac", m));
+        }
+        if let Ok(rd) = std::fs::read_dir("/proc/driver/nvidia/gpus") {
+            let mut found: Vec<String> = rd
+                .filter_map(Result::ok)
+                .filter_map(|e| std::fs::read_to_string(e.path().join("information")).ok())
+                .filter_map(|t| gpu_uuid_line(&t))
+                .collect();
+            found.sort();
+            for g in found.into_iter().take(MAX_GPUS) {
+                v.push(("gpu", g));
+            }
         }
     }
     if let Some(s) = install_id(&crate::core::data_dir()) {
@@ -294,6 +308,67 @@ fn macs() -> Vec<String> {
     out.sort();
     out.dedup();
     out.truncate(2);
+    out
+}
+
+const MAX_GPUS: usize = 2;
+
+pub fn gpu_uuid_line(information: &str) -> Option<String> {
+    information.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        let v = v.trim();
+        (k.trim().eq_ignore_ascii_case("GPU UUID") && v.len() > 8 && v.to_ascii_uppercase().starts_with("GPU-")).then(|| v.to_ascii_lowercase())
+    })
+}
+
+#[cfg(windows)]
+fn nvidia_uuids() -> Vec<String> {
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    type Init = unsafe extern "C" fn() -> i32;
+    type Count = unsafe extern "C" fn(*mut u32) -> i32;
+    type Handle = unsafe extern "C" fn(u32, *mut *mut core::ffi::c_void) -> i32;
+    type Uuid = unsafe extern "C" fn(*mut core::ffi::c_void, *mut u8, u32) -> i32;
+    let mut out = Vec::new();
+    let name: Vec<u16> = "nvml.dll\0".encode_utf16().collect();
+    unsafe {
+        let lib = LoadLibraryW(name.as_ptr());
+        if lib.is_null() {
+            return out;
+        }
+        let f = |n: &[u8]| GetProcAddress(lib, n.as_ptr());
+        if let (Some(init), Some(count), Some(handle), Some(uuid), Some(shutdown)) = (
+            f(b"nvmlInit_v2\0"),
+            f(b"nvmlDeviceGetCount_v2\0"),
+            f(b"nvmlDeviceGetHandleByIndex_v2\0"),
+            f(b"nvmlDeviceGetUUID\0"),
+            f(b"nvmlShutdown\0"),
+        ) {
+            let init: Init = std::mem::transmute(init);
+            let count: Count = std::mem::transmute(count);
+            let handle: Handle = std::mem::transmute(handle);
+            let uuid: Uuid = std::mem::transmute(uuid);
+            let shutdown: Init = std::mem::transmute(shutdown);
+            if init() == 0 {
+                let mut n = 0u32;
+                if count(&mut n) == 0 {
+                    for i in 0..n.min(MAX_GPUS as u32) {
+                        let mut h = std::ptr::null_mut();
+                        let mut buf = [0u8; 96];
+                        if handle(i, &mut h) == 0 && uuid(h, buf.as_mut_ptr(), buf.len() as u32) == 0 {
+                            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                            let text = String::from_utf8_lossy(&buf[..end]).into_owned();
+                            if let Some(g) = gpu_uuid_line(&format!("GPU UUID: {}", text)) {
+                                out.push(g);
+                            }
+                        }
+                    }
+                }
+                shutdown();
+            }
+        }
+        FreeLibrary(lib);
+    }
     out
 }
 
@@ -410,6 +485,15 @@ mod tests {
         let b = install_id(&dir).unwrap();
         assert_ne!(a, b);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_gpu_uuid_comes_from_its_line_and_nothing_else() {
+        let info = "Model: \t\t NVIDIA GeForce RTX 4070\nIRQ:   \t\t 160\nGPU UUID: \t GPU-1c2e7a3f-9b0d-4e8a-a6f1-0123456789ab\nVideo BIOS: \t 95.04.31.00.4a\n";
+        assert_eq!(gpu_uuid_line(info), Some("gpu-1c2e7a3f-9b0d-4e8a-a6f1-0123456789ab".to_string()));
+        assert_eq!(gpu_uuid_line("Model: NVIDIA\nGPU UUID: \t ??\n"), None);
+        assert_eq!(gpu_uuid_line("Model: NVIDIA GeForce\n"), None);
+        assert!(hash("gpu", "gpu-1c2e7a3f-9b0d-4e8a-a6f1-0123456789ab").is_some());
     }
 
     #[test]

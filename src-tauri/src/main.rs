@@ -3,6 +3,7 @@
 mod core;
 mod crash;
 mod integrity;
+mod attest;
 mod machine;
 mod telemetry;
 mod notes;

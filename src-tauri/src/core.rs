@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 41;
+pub const VERSION: u32 = 42;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -1823,7 +1823,9 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
     }
     let started = std::time::SystemTime::now();
     let integrity_watch = crate::integrity::Watcher::start(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string());
+    let attester = crate::attest::Attester::start(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string());
     let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), o.tunnel, progress, playing);
+    attester.finish();
     integrity_watch.finish();
     let r = match r {
         Ok(()) if crate::crash::video_memory_failure(game_dir, started) => {
