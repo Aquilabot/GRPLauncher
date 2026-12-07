@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 39;
+pub const VERSION: u32 = 40;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -175,9 +175,9 @@ fn post(path: &str, form: &str) -> String {
 pub fn register(invite: &str, name: &str, password: &str) -> String {
     let invite = invite.trim();
     let body = if invite.is_empty() {
-        format!("name={}&secret={}&recovery=1", escape(name), secret(name, password))
+        format!("name={}&secret={}&recovery=1&machine={}", escape(name), secret(name, password), escape(crate::machine::ids()))
     } else {
-        format!("invite={}&name={}&secret={}&recovery=1", escape(invite), escape(name), secret(name, password))
+        format!("invite={}&name={}&secret={}&recovery=1&machine={}", escape(invite), escape(name), secret(name, password), escape(crate::machine::ids()))
     };
     post("/register", &body)
 }
@@ -199,7 +199,7 @@ pub fn new_recovery_key(name: &str, password: &str) -> String {
 }
 
 fn login(name: &str, password: &str, remember: bool) -> String {
-    post("/login", &format!("name={}&secret={}&v={}{}", escape(name), secret(name, password), VERSION, if remember { "&remember=1" } else { "" }))
+    post("/login", &format!("name={}&secret={}&v={}&machine={}{}", escape(name), secret(name, password), VERSION, escape(crate::machine::ids()), if remember { "&remember=1" } else { "" }))
 }
 
 fn kept_file() -> PathBuf {
@@ -248,7 +248,7 @@ fn sign_out_quietly() {
 }
 
 fn resume(name: &str, key: &str) -> String {
-    post("/resume", &format!("name={}&remember={}&v={}", escape(name), escape(key), VERSION))
+    post("/resume", &format!("name={}&remember={}&v={}&machine={}", escape(name), escape(key), VERSION, escape(crate::machine::ids())))
 }
 
 fn resume_kept(name: &str) -> Result<Option<Vec<String>>, String> {

@@ -3,6 +3,7 @@
 mod core;
 mod crash;
 mod integrity;
+mod machine;
 mod telemetry;
 mod notes;
 mod pipe;
@@ -340,7 +341,7 @@ fn is_valid_webview2_version(v: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn read_reg_sz(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str, value_name: &str, flags: u32) -> Option<String> {
+pub(crate) fn read_reg_sz(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str, value_name: &str, flags: u32) -> Option<String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, REG_SZ, REG_VALUE_TYPE};
     let sub: Vec<u16> = subkey.encode_utf16().chain(Some(0)).collect();
