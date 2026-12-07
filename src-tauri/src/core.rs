@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 38;
+pub const VERSION: u32 = 39;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -75,7 +75,7 @@ pub fn config() -> &'static Config {
             language: get("language", "english"),
             prefix: get("prefix", ""),
             proton: get("proton", "GE-Proton"),
-            tunnel: get("tunnel", "0") == "1",
+            tunnel: get("tunnel", "1") == "1",
             tunnel_port: get("tunnelport", "21035").parse().unwrap_or(21035),
             tunnel_ports: get("tunnelports", "21030-21034"),
             tunnel_key: get("tunnelkey", DEFAULT_TUNNEL_KEY),
@@ -1936,7 +1936,7 @@ fn run_elevated(exe: &Path, args: &str) -> Result<u32, u32> {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn start_tunnel(account: &str, session: &str, enabled: bool) -> Option<grp_tunnel::client::ClientRelay> {
     let c = config();
-    if !enabled && !c.tunnel {
+    if !enabled {
         return None;
     }
     let ports = match grp_tunnel::parse_ports(&c.tunnel_ports) {

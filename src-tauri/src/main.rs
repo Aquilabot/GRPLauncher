@@ -70,7 +70,7 @@ fn saved_class_buttons(s: &std::collections::HashMap<String, String>) -> bool {
 }
 
 fn saved_tunnel(s: &std::collections::HashMap<String, String>) -> bool {
-    s.get("tunnel").map(|v| v == "1").unwrap_or_else(|| core::config().tunnel)
+    s.get("tunnelon").map(|v| v == "1").unwrap_or_else(|| core::config().tunnel)
 }
 
 #[tauri::command]
@@ -216,7 +216,7 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
             ("sidebutton2", core::parse_side_key(&args.sidebutton2)),
             ("dxvk", if args.dxvk { "1" } else { "0" }.to_string()),
             ("classbuttons", if args.classbuttons { "1" } else { "0" }.to_string()),
-            ("tunnel", if args.tunnel { "1" } else { "0" }.to_string()),
+            ("tunnelon", if args.tunnel { "1" } else { "0" }.to_string()),
             ("remember", if args.remember { "1" } else { "0" }.to_string()),
         ]);
         let progress_app = app.clone();
@@ -541,7 +541,16 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_valid_webview2_version;
+    use super::{is_valid_webview2_version, saved_tunnel};
+
+    #[test]
+    fn tunnel_is_on_unless_chosen_off_since_launcher_39() {
+        let s = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        assert!(saved_tunnel(&s(&[])));
+        assert!(saved_tunnel(&s(&[("tunnel", "0")])));
+        assert!(!saved_tunnel(&s(&[("tunnel", "0"), ("tunnelon", "0")])));
+        assert!(saved_tunnel(&s(&[("tunnelon", "1")])));
+    }
 
     #[test]
     fn recognizes_valid_webview2_versions() {
