@@ -21,8 +21,8 @@ if [ ! -f dist/linux/launcher.ini ]; then
 fi
 version="$(grep -oP 'pub const VERSION: u32 = \K[0-9]+' src-tauri/src/core.rs)"
 semver="$(grep -oP '^version = "\K[^"]+' src-tauri/Cargo.toml)"
-printf '%s %s\n' "$version" "$(sha256sum dist/GRPLauncher.exe | cut -d' ' -f1)" > dist/version.txt
-printf '%s %s\n' "$version" "$(sha256sum dist/GRPLauncher-linux | cut -d' ' -f1)" > dist/version-linux.txt
+printf '%s %s %s\n' "$version" "$(sha256sum dist/GRPLauncher.exe | cut -d' ' -f1)" "$(stat -c %s dist/GRPLauncher.exe)" > dist/version.txt
+printf '%s %s %s\n' "$version" "$(sha256sum dist/GRPLauncher-linux | cut -d' ' -f1)" "$(stat -c %s dist/GRPLauncher-linux)" > dist/version-linux.txt
 tools/sign.sh launcher/version.txt dist/version.txt
 tools/sign.sh launcher/version-linux.txt dist/version-linux.txt
 ( cd dist && rm -f GRPLauncher.zip && zip -q GRPLauncher.zip GRPLauncher.exe launcher.ini LEEME.txt LICENSE )

@@ -850,6 +850,12 @@ listen('playing', () => {
   if (!$('recoveryBox').hidden) { minimizeWhenSaved = true; return; }
   if (tauri) tauri.window.getCurrentWindow().minimize();
 });
+function showUpdate(u) {
+  if (!u) return;
+  setBusy(!u.error);
+  setStatus(u.text, u.fraction, u.error ? 'fault' : '');
+}
+listen('update', (e) => showUpdate(e.payload));
 listen('done', (e) => {
   setBusy(false);
   setStatus(e.payload.error || '', -1, e.payload.error ? 'fault' : '');
@@ -899,6 +905,7 @@ listen('done', (e) => {
   if (!s.lang && initialLang === 'en') invoke('set_lang', { lang: 'en' }).catch(() => {});
   syncKept();
   (s.name ? (keeps() ? $('play') : $('password')) : $('name')).focus();
+  showUpdate(await invoke('get_update'));
   await loadNotes();
   if (!tauri) preview(location.hash.slice(1).split(','));
 })();

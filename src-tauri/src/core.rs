@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 42;
+pub const VERSION: u32 = 43;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -422,7 +422,7 @@ pub fn explain(answer: &str) -> String {
         "ERR taken" => tr("Ese nickname ya está en uso.", "That nickname is already taken.").into(),
         "ERR login" => tr("Nickname o contraseña incorrectos.", "Incorrect nickname or password.").into(),
         "ERR slow" => tr("Demasiados intentos. Espera un minuto.", "Too many attempts. Please wait a minute.").into(),
-        "ERR update" => tr("Esta versión del launcher está desactualizada. Ciérralo y vuelve a abrirlo para actualizar.", "This launcher is out of date. Restart it to update automatically.").into(),
+        "ERR update" => format!("{} {}", tr("Esta versión del launcher está desactualizada y no terminó de actualizarse sola. Bájala de nuevo desde", "This launcher is out of date and could not finish updating itself. Download it again from"), manual_download_url()),
         a if a.starts_with("NET ") => format!("{}: {}", tr("No se pudo conectar con el servidor", "Could not reach the server"), &a[4..]),
         a if a.starts_with("ERR ") => format!("{} ({}).", tr("El servidor rechazó la solicitud", "The server refused the request"), a),
         a => format!("{}: {}", tr("Respuesta inesperada del servidor", "Unexpected response from the server"), a.chars().take(80).collect::<String>()),
@@ -549,72 +549,123 @@ fn download(url: &str, file: &Path, size: u64, sha: &str, progress: &mut dyn FnM
     Err(format!("{} {}: {}", tr("No se pudo descargar", "Could not download"), file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), last))
 }
 
-pub fn self_update(args: &[String]) -> bool {
-    let exe = match std::env::current_exe() {
-        Ok(e) => e,
-        Err(_) => return false,
-    };
-    let (ver_file, bin_file) = if cfg!(windows) {
+fn update_files() -> (&'static str, &'static str) {
+    if cfg!(windows) {
         ("version.txt", "GRPLauncher.exe")
     } else {
         ("version-linux.txt", "GRPLauncher-linux")
-    };
+    }
+}
+
+pub fn manual_download_url() -> String {
+    format!("{}/launcher/{}", base_url(), if cfg!(windows) { "GRPLauncher.zip" } else { "GRPLauncher-linux" })
+}
+
+pub struct LauncherUpdate {
+    pub version: u32,
+    pub size: u64,
+    sha: String,
+    url: String,
+    exe: PathBuf,
+    fresh: PathBuf,
+}
+
+pub fn pending_update() -> Option<LauncherUpdate> {
+    let exe = std::env::current_exe().ok()?;
+    let (ver_file, bin_file) = update_files();
     let key = match list_key() {
         Ok(k) => k,
         Err(e) => {
             log(&format!("launcher update check failed: {}", e));
-            return false;
+            return None;
         }
     };
-    self_update_at(&base_url(), key.as_ref(), &exe, VERSION, ver_file, bin_file, args)
+    pending_update_at(&base_url(), key.as_ref(), &exe, VERSION, ver_file, bin_file)
 }
 
-fn self_update_at(base: &str, key: Option<&[u8; 32]>, exe: &Path, current_version: u32, ver_file: &str, bin_file: &str, args: &[String]) -> bool {
-    let old = PathBuf::from(format!("{}.old", exe.display()));
-    let fresh = PathBuf::from(format!("{}.new", exe.display()));
-    let _ = std::fs::remove_file(&old);
+fn published_size(fields: &[&str], url: &str) -> Result<u64, String> {
+    if let Some(n) = fields.get(2).and_then(|x| x.parse().ok()) {
+        return Ok(n);
+    }
+    let resp = ureq::head(url).timeout(Duration::from_secs(15)).call().map_err(|e| e.to_string())?;
+    resp.header("Content-Length").and_then(|v| v.trim().parse().ok()).ok_or_else(|| format!("{} has no size", url))
+}
+
+fn pending_update_at(base: &str, key: Option<&[u8; 32]>, exe: &Path, current_version: u32, ver_file: &str, bin_file: &str) -> Option<LauncherUpdate> {
+    let _ = std::fs::remove_file(PathBuf::from(format!("{}.old", exe.display())));
     let text = match get_list_with(key, &format!("{}/", base), &format!("launcher/{}", ver_file), 6) {
         Ok(t) => t,
         Err(e) => {
             log(&format!("launcher update check failed: {}", e));
-            return false;
+            return None;
         }
     };
     let v: Vec<&str> = text.split_whitespace().collect();
-    let n: u32 = v.first().and_then(|x| x.parse().ok()).unwrap_or(0);
-    if v.len() < 2 || n <= current_version {
-        return false;
+    let version: u32 = v.first().and_then(|x| x.parse().ok()).unwrap_or(0);
+    if v.len() < 2 || version <= current_version {
+        return None;
     }
-    log(&format!("launcher {} available (this is {})", n, current_version));
-    let r = (|| -> Result<(), String> {
-        let resp = ureq::get(&format!("{}/launcher/{}", base, bin_file)).timeout(Duration::from_secs(120)).call().map_err(|e| e.to_string())?;
-        let mut f = std::fs::File::create(&fresh).map_err(|e| e.to_string())?;
-        std::io::copy(&mut resp.into_reader(), &mut f).map_err(|e| e.to_string())?;
-        drop(f);
-        if sha256_file(&fresh).map_err(|e| e.to_string())? != v[1].to_lowercase() {
-            let _ = std::fs::remove_file(&fresh);
-            return Err("wrong hash, kept the current one".into());
+    let url = format!("{}/launcher/{}", base, bin_file);
+    let size = match published_size(&v, &url) {
+        Ok(n) => n,
+        Err(e) => {
+            log(&format!("launcher {} available, size unknown: {}", version, e));
+            return None;
+        }
+    };
+    log(&format!("launcher {} available (this is {})", version, current_version));
+    Some(LauncherUpdate { version, size, sha: v[1].to_lowercase(), url, exe: exe.to_path_buf(), fresh: PathBuf::from(format!("{}.new", exe.display())) })
+}
+
+impl LauncherUpdate {
+    pub fn fetch(&self, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
+        let have = std::fs::metadata(format!("{}.part", self.fresh.display())).map(|m| m.len()).unwrap_or(0);
+        if have > 0 {
+            log(&format!("launcher {}: resuming the download at {} of {} bytes", self.version, have, self.size));
+            progress(have.min(self.size));
+        }
+        if sha256_file(&self.fresh).map(|h| h != self.sha).unwrap_or(true) {
+            download(&self.url, &self.fresh, self.size, &self.sha, progress)?;
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+            std::fs::set_permissions(&self.fresh, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
         }
-        std::fs::rename(exe, &old).map_err(|e| e.to_string())?;
-        if let Err(e) = std::fs::rename(&fresh, exe) {
-            let _ = std::fs::rename(&old, exe);
+        Ok(())
+    }
+
+    pub fn install(&self, args: &[String]) -> Result<(), String> {
+        let old = PathBuf::from(format!("{}.old", self.exe.display()));
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(&self.exe, &old).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::rename(&self.fresh, &self.exe) {
+            let _ = std::fs::rename(&old, &self.exe);
             return Err(e.to_string());
         }
-        std::process::Command::new(exe).args(args).spawn().map_err(|e| e.to_string())?;
+        std::process::Command::new(&self.exe).args(args).spawn().map_err(|e| e.to_string())?;
         Ok(())
-    })();
-    match r {
+    }
+}
+
+pub fn self_update(args: &[String]) -> bool {
+    let Some(u) = pending_update() else { return false };
+    finish_update(&u, args)
+}
+
+fn finish_update(u: &LauncherUpdate, args: &[String]) -> bool {
+    match u.fetch(&mut |_| {}).and_then(|()| u.install(args)) {
         Ok(()) => true,
         Err(e) => {
             log(&format!("launcher update failed: {}", e));
             false
         }
     }
+}
+
+#[cfg(test)]
+fn self_update_at(base: &str, key: Option<&[u8; 32]>, exe: &Path, current_version: u32, ver_file: &str, bin_file: &str, args: &[String]) -> bool {
+    pending_update_at(base, key, exe, current_version, ver_file, bin_file).is_some_and(|u| finish_update(&u, args))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2115,16 +2166,15 @@ pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn 
                 return Err(no_helper("launcher/version.txt names no hash".into()));
             }
             if sha256_file(&helper).map(|h| h != want).unwrap_or(true) {
-                let fresh = share_dir().join("GRPLauncher.exe.new");
-                let resp = ureq::get(&format!("{}/launcher/GRPLauncher.exe", base_url())).timeout(Duration::from_secs(120)).call().map_err(|e| no_helper(e.to_string()))?;
-                let mut f = std::fs::File::create(&fresh).map_err(|e| e.to_string())?;
-                std::io::copy(&mut resp.into_reader(), &mut f).map_err(|e| e.to_string())?;
-                drop(f);
-                if sha256_file(&fresh).map(|h| h != want).unwrap_or(true) {
-                    let _ = std::fs::remove_file(&fresh);
-                    return Err(no_helper("wrong hash".into()));
-                }
-                std::fs::rename(&fresh, &helper).map_err(|e| e.to_string())?;
+                let url = format!("{}/launcher/GRPLauncher.exe", base_url());
+                let fields: Vec<&str> = published.split_whitespace().collect();
+                let size = published_size(&fields, &url).map_err(no_helper)?;
+                let mut done = 0u64;
+                download(&url, &helper, size, &want, &mut |n| {
+                    done += n;
+                    progress(tr("Descargando el componente de Windows...", "Downloading the Windows helper..."), done as f64 / size.max(1) as f64);
+                })
+                .map_err(no_helper)?;
             }
         }
         Err(e) if helper.is_file() => log(&format!("windows helper not checked ({}), using the one here", e)),
@@ -2441,7 +2491,7 @@ mod tests {
         std::fs::write(&exe, b"#!/bin/sh\necho old\n").unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let payload = b"#!/bin/sh\nexit 0\n".to_vec();
-        let list = format!("23 {}\n", hex::encode(Sha256::digest(&payload)));
+        let list = format!("23 {} {}\n", hex::encode(Sha256::digest(&payload)), payload.len());
         let publisher = SigningKey::from_bytes(&[7u8; 32]);
         let key = publisher.verifying_key().to_bytes();
         let sign = |who: &SigningKey, name: &str| hex::encode(who.sign(format!("{}\n{}", name, list).as_bytes()).to_bytes());
@@ -2485,6 +2535,57 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn an_interrupted_launcher_update_resumes_where_it_stopped() {
+        use std::net::TcpListener;
+
+        let dir = std::env::temp_dir().join(format!("grp-resume-update-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("GRPLauncher");
+        std::fs::write(&exe, b"old").unwrap();
+        let payload: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let half = payload.len() / 2;
+        std::fs::write(dir.join("GRPLauncher.new.part"), &payload[..half]).unwrap();
+        let list = format!("23 {} {}\n", hex::encode(Sha256::digest(&payload)), payload.len());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_c = std::sync::Arc::clone(&seen);
+        let served = payload.clone();
+        std::thread::spawn(move || {
+            let payload = served;
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut req = [0u8; 2048];
+                let n = stream.read(&mut req).unwrap_or(0);
+                let text = String::from_utf8_lossy(&req[..n]).to_string();
+                seen_c.lock().unwrap().push(text.clone());
+                if text.starts_with("GET /launcher/version-linux.txt") {
+                    let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", list.len(), list).as_bytes());
+                } else if let Some(from) = text.lines().find_map(|l| l.strip_prefix("Range: bytes=")).and_then(|r| r.trim_end_matches('-').parse::<usize>().ok()) {
+                    let body = &payload[from..];
+                    let _ = stream.write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", from, payload.len() - 1, payload.len(), body.len()).as_bytes());
+                    let _ = stream.write_all(body);
+                } else {
+                    let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", payload.len()).as_bytes());
+                    let _ = stream.write_all(&payload);
+                }
+            }
+        });
+        let u = pending_update_at(&base, None, &exe, 22, "version-linux.txt", "GRPLauncher-linux").expect("an update");
+        assert_eq!(u.size, payload.len() as u64);
+        let mut reported = 0u64;
+        u.fetch(&mut |n| reported += n).unwrap();
+        assert_eq!(reported, payload.len() as u64);
+        assert_eq!(std::fs::read(dir.join("GRPLauncher.new")).unwrap(), payload);
+        let binary: Vec<String> = seen.lock().unwrap().iter().filter(|r| r.starts_with("GET /launcher/GRPLauncher-linux")).cloned().collect();
+        assert_eq!(binary.len(), 1);
+        assert!(binary[0].contains(&format!("Range: bytes={}-", half)), "{}", binary[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn self_update_replaces_and_runs_linux_binary() {
         use std::net::TcpListener;
         use std::os::unix::fs::PermissionsExt;
@@ -2522,17 +2623,17 @@ mod tests {
             (base, handle)
         };
 
-        let (base, h) = serve(format!("22 {}\n", good_sha), payload.clone(), 1);
+        let (base, h) = serve(format!("22 {} {}\n", good_sha, payload.len()), payload.clone(), 1);
         assert!(!self_update_at(&base, None, &exe, 22, "version-linux.txt", "GRPLauncher-linux", &[]));
         h.join().unwrap();
 
-        let (base, h) = serve("23 deadbeef\n".into(), payload.clone(), 2);
+        let (base, h) = serve(format!("23 {} {}\n", "0".repeat(64), payload.len()), payload.clone(), 2);
         assert!(!self_update_at(&base, None, &exe, 22, "version-linux.txt", "GRPLauncher-linux", &[]));
         h.join().unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"#!/bin/sh\necho old\n");
         assert!(!dir.join("GRPLauncher.new").exists());
 
-        let (base, h) = serve(format!("23 {}\n", good_sha), payload.clone(), 2);
+        let (base, h) = serve(format!("23 {} {}\n", good_sha, payload.len()), payload.clone(), 2);
         assert!(self_update_at(&base, None, &exe, 22, "version-linux.txt", "GRPLauncher-linux", &["updated-ok".into()]));
         h.join().unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), payload);

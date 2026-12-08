@@ -10,7 +10,98 @@ mod notes;
 mod pipe;
 
 use serde::{Deserialize, Serialize};
-use tauri::Emitter;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use tauri::{Emitter, Manager};
+
+static PLAYING: AtomicBool = AtomicBool::new(false);
+static UPDATE: Mutex<Option<UpdateView>> = Mutex::new(None);
+
+#[derive(Serialize, Clone)]
+struct UpdateView {
+    text: String,
+    fraction: f64,
+    error: bool,
+}
+
+fn show_update(app: &tauri::AppHandle, view: UpdateView) {
+    *UPDATE.lock().unwrap() = Some(view.clone());
+    let _ = app.emit("update", view);
+}
+
+#[tauri::command]
+fn get_update() -> Option<UpdateView> {
+    UPDATE.lock().unwrap().clone()
+}
+
+fn update_in_background(app: tauri::AppHandle) {
+    let Some(u) = core::pending_update() else { return };
+    let mb = |b: u64| format!("{:.1}", b as f64 / 1_048_576.0);
+    let text = |done: u64| {
+        format!(
+            "{} {}...  ({} {} {} MB)",
+            core::tr("Actualizando el launcher a la versión", "Updating the launcher to version"),
+            u.version,
+            mb(done),
+            core::tr("de", "of"),
+            mb(u.size)
+        )
+    };
+    let mut done = 0u64;
+    let mut shown = -1i64;
+    let mut report = |n: u64| {
+        done += n;
+        let pct = (done * 100 / u.size.max(1)) as i64;
+        if pct != shown && !PLAYING.load(Ordering::Relaxed) {
+            shown = pct;
+            show_update(&app, UpdateView { text: text(done), fraction: done as f64 / u.size.max(1) as f64, error: false });
+        }
+    };
+    report(0);
+    let fetched = u.fetch(&mut report);
+    while PLAYING.load(Ordering::Relaxed) {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let r = fetched.and_then(|()| {
+        show_update(&app, UpdateView { text: core::tr("Reiniciando el launcher...", "Restarting the launcher...").into(), fraction: -1.0, error: false });
+        u.install(&["--after".into(), std::process::id().to_string()])
+    });
+    match r {
+        Ok(()) => {
+            core::log(&format!("launcher {} installed, restarting", u.version));
+            app.exit(0);
+        }
+        Err(e) => {
+            core::log(&format!("launcher update failed: {}", e));
+            let text = format!(
+                "{} {}",
+                core::tr("No se pudo actualizar el launcher. Bájalo de nuevo desde", "The launcher could not update itself. Download it again from"),
+                core::manual_download_url()
+            );
+            show_update(&app, UpdateView { text, fraction: -1.0, error: true });
+        }
+    }
+}
+
+fn wait_for_exit(pid: u32) {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !h.is_null() {
+            WaitForSingleObject(h, 15_000);
+            CloseHandle(h);
+        }
+    }
+    #[cfg(not(windows))]
+    for _ in 0..150 {
+        if !std::path::Path::new(&format!("/proc/{}", pid)).exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
 
 #[derive(Serialize)]
 struct State {
@@ -200,6 +291,7 @@ struct Done {
 
 #[tauri::command]
 fn play(app: tauri::AppHandle, args: PlayArgs) {
+    PLAYING.store(true, Ordering::Relaxed);
     std::thread::spawn(move || {
         core::save_settings(&[
             ("name", args.name.clone()),
@@ -251,6 +343,7 @@ fn play(app: tauri::AppHandle, args: PlayArgs) {
             let synced_kc = core::settings().get("killcam").map_or(true, |v| v != "0");
             let _ = app.emit("killcam", synced_kc);
         }
+        PLAYING.store(false, Ordering::Relaxed);
         let _ = app.emit("done", Done { error, need_invite });
     });
 }
@@ -444,8 +537,12 @@ fn main() {
         unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING) };
         return;
     }
-    if core::self_update(&args) {
+    let gui = arg(&args, "--session").is_none() && arg(&args, "--user").is_none();
+    if !gui && core::self_update(&args) {
         return;
+    }
+    if let Some(pid) = arg(&args, "--after").and_then(|p| p.parse().ok()) {
+        wait_for_exit(pid);
     }
     if let Some(session) = arg(&args, "--session") {
         let dir = arg(&args, "--gamedir").map(std::path::PathBuf::from).unwrap_or_else(core::default_game_dir);
@@ -527,8 +624,21 @@ fn main() {
         return;
     }
     if let Err(e) = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            core::log("launcher opened again: brought the open window to the front");
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![get_state, set_lang, open_link, get_notes, mark_notes_seen, get_history, sign_out, set_telemetry, set_killcam, play, pick_folder, reset_password, change_password, new_recovery_key])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            std::thread::spawn(move || update_in_background(handle));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![get_update, get_state, set_lang, open_link, get_notes, mark_notes_seen, get_history, sign_out, set_telemetry, set_killcam, play, pick_folder, reset_password, change_password, new_recovery_key])
         .run(tauri::generate_context!())
     {
         let msg = e.to_string();
