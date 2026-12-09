@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 44;
+pub const VERSION: u32 = 45;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -495,11 +495,41 @@ pub(crate) fn sha256_file(file: &Path) -> std::io::Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
+fn http() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(15))
+            .timeout_read(Duration::from_secs(30))
+            .max_idle_connections_per_host(2 * PARALLEL_DOWNLOADS)
+            .build()
+    })
+}
+
+const PARALLEL_DOWNLOADS: usize = 4;
+const SEGMENT_SIZE: u64 = 32 << 20;
+
+fn hash_prefix(file: &Path, len: u64) -> Result<Sha256, String> {
+    let mut h = Sha256::new();
+    let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    let mut r = f.take(len);
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = r.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h)
+}
+
 fn download(url: &str, file: &Path, size: u64, sha: &str, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
     let part = PathBuf::from(format!("{}.part", file.display()));
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    let _ = std::fs::remove_file(segments_file(&part));
     let mut last = String::new();
     for _attempt in 0..6 {
         let mut have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
@@ -507,37 +537,40 @@ fn download(url: &str, file: &Path, size: u64, sha: &str, progress: &mut dyn FnM
             let _ = std::fs::remove_file(&part);
             have = 0;
         }
-        let attempt = (|| -> Result<(), String> {
-            if have < size {
-                let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).build();
-                let mut req = agent.get(url);
-                if have > 0 {
-                    req = req.set("Range", &format!("bytes={}-", have));
-                }
-                let resp = req.call().map_err(|e| e.to_string())?;
-                let append = have > 0 && resp.status() == 206;
-                let mut f = std::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(&part).map_err(|e| e.to_string())?;
-                let mut reader = resp.into_reader();
-                let mut buf = vec![0u8; 1 << 16];
-                loop {
-                    let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-                    if n == 0 {
-                        break;
-                    }
-                    f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-                    progress(n as u64);
-                }
+        let attempt = (|| -> Result<(u64, String), String> {
+            if have >= size {
+                return Ok((have, sha256_file(&part).map_err(|e| e.to_string())?));
             }
-            Ok(())
+            let mut req = http().get(url);
+            if have > 0 {
+                req = req.set("Range", &format!("bytes={}-", have));
+            }
+            let resp = req.call().map_err(|e| e.to_string())?;
+            let append = have > 0 && resp.status() == 206;
+            let mut h = if append { hash_prefix(&part, have)? } else { Sha256::new() };
+            let mut len = if append { have } else { 0 };
+            let mut f = std::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(&part).map_err(|e| e.to_string())?;
+            let mut reader = resp.into_reader();
+            let mut buf = vec![0u8; 1 << 16];
+            loop {
+                let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                h.update(&buf[..n]);
+                len += n as u64;
+                progress(n as u64);
+            }
+            Ok((len, hex::encode(h.finalize())))
         })();
         match attempt {
             Err(e) => {
                 last = e;
                 std::thread::sleep(Duration::from_secs(2));
             }
-            Ok(()) => {
-                let ok = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0) == size && sha256_file(&part).map(|h| h == sha).unwrap_or(false);
-                if ok {
+            Ok((len, got)) => {
+                if len == size && got == sha {
                     let _ = std::fs::remove_file(file);
                     return std::fs::rename(&part, file).map_err(|e| e.to_string());
                 }
@@ -545,6 +578,150 @@ fn download(url: &str, file: &Path, size: u64, sha: &str, progress: &mut dyn FnM
                 last = tr("el archivo descargado no coincide", "downloaded file checksum mismatch").into();
             }
         }
+    }
+    Err(format!("{} {}: {}", tr("No se pudo descargar", "Could not download"), file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), last))
+}
+
+fn segments_file(part: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.segs", part.display()))
+}
+
+enum SegmentedOutcome {
+    Done,
+    RangeUnsupported(String),
+}
+
+fn segments_already_done(part: &Path, segs: &Path, size: u64, seg_size: u64, n: usize) -> Vec<bool> {
+    let part_len = std::fs::metadata(part).map(|m| m.len()).ok();
+    let mut done = vec![false; n];
+    match (part_len, std::fs::read_to_string(segs)) {
+        (Some(len), Ok(text)) if len == size => {
+            for i in text.lines().filter_map(|l| l.trim().parse::<usize>().ok()) {
+                if i < n {
+                    done[i] = true;
+                }
+            }
+        }
+        (Some(len), Err(_)) if len <= size => {
+            for (i, d) in done.iter_mut().enumerate() {
+                let end = std::cmp::min((i as u64 + 1) * seg_size, size);
+                *d = end <= len;
+            }
+        }
+        _ => {}
+    }
+    done
+}
+
+fn fetch_segment(url: &str, part: &Path, start: u64, end: u64, cancel: &std::sync::atomic::AtomicBool, progress: &(dyn Fn(u64) + Sync)) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    let mut written = 0u64;
+    let mut last = String::new();
+    for _attempt in 0..6 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(last);
+        }
+        let attempt = (|| -> Result<(), String> {
+            let resp = http().get(url).set("Range", &format!("bytes={}-{}", start + written, end - 1)).call().map_err(|e| e.to_string())?;
+            if resp.status() != 206 {
+                return Err(format!("RANGE:server returned HTTP {} instead of 206 Partial Content", resp.status()));
+            }
+            let mut f = std::fs::OpenOptions::new().write(true).open(part).map_err(|e| e.to_string())?;
+            f.seek(SeekFrom::Start(start + written)).map_err(|e| e.to_string())?;
+            let mut reader = resp.into_reader().take(end - start - written);
+            let mut buf = vec![0u8; 1 << 16];
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("cancelled".into());
+                }
+                let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                written += n as u64;
+                progress(n as u64);
+            }
+            if written != end - start {
+                return Err(format!("short range response: {} of {} bytes", written, end - start));
+            }
+            f.sync_data().map_err(|e| e.to_string())
+        })();
+        match attempt {
+            Ok(()) => return Ok(()),
+            Err(e) if e.starts_with("RANGE:") => return Err(e),
+            Err(e) => {
+                last = e;
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    }
+    Err(last)
+}
+
+fn download_segmented(url: &str, file: &Path, size: u64, sha: &str, seg_size: u64, parallel: usize, progress: &(dyn Fn(u64) + Sync)) -> Result<SegmentedOutcome, String> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let part = PathBuf::from(format!("{}.part", file.display()));
+    let segs = segments_file(&part);
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let n = size.div_ceil(seg_size) as usize;
+    let mut last = String::new();
+    for _round in 0..2 {
+        let done = segments_already_done(&part, &segs, size, seg_size, n);
+        let mut record = std::fs::File::create(&segs).map_err(|e| e.to_string())?;
+        for (i, _) in done.iter().enumerate().filter(|(_, d)| **d) {
+            writeln!(record, "{}", i).map_err(|e| e.to_string())?;
+        }
+        record.sync_data().map_err(|e| e.to_string())?;
+        std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&part).and_then(|f| f.set_len(size)).map_err(|e| e.to_string())?;
+        let pending: Vec<usize> = (0..n).filter(|i| !done[*i]).collect();
+        let next = AtomicUsize::new(0);
+        let cancel = AtomicBool::new(false);
+        let record = std::sync::Mutex::new(record);
+        let first_err: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        std::thread::scope(|s| {
+            for _ in 0..parallel.max(1).min(pending.len().max(1)) {
+                s.spawn(|| loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&i) = pending.get(k) else { return };
+                    let start = i as u64 * seg_size;
+                    let end = std::cmp::min(start + seg_size, size);
+                    match fetch_segment(url, &part, start, end, &cancel, progress) {
+                        Ok(()) => {
+                            let mut r = record.lock().unwrap();
+                            let _ = writeln!(r, "{}", i).and_then(|_| r.sync_data());
+                        }
+                        Err(e) => {
+                            cancel.store(true, Ordering::Relaxed);
+                            first_err.lock().unwrap().get_or_insert(e);
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(e) = first_err.into_inner().unwrap() {
+            if let Some(why) = e.strip_prefix("RANGE:") {
+                let _ = std::fs::remove_file(&segs);
+                let _ = std::fs::remove_file(&part);
+                return Ok(SegmentedOutcome::RangeUnsupported(why.to_string()));
+            }
+            return Err(format!("{} {}: {}", tr("No se pudo descargar", "Could not download"), file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e));
+        }
+        if sha256_file(&part).map(|h| h == sha).unwrap_or(false) {
+            let _ = std::fs::remove_file(&segs);
+            let _ = std::fs::remove_file(file);
+            std::fs::rename(&part, file).map_err(|e| e.to_string())?;
+            return Ok(SegmentedOutcome::Done);
+        }
+        let _ = std::fs::remove_file(&segs);
+        let _ = std::fs::remove_file(&part);
+        last = tr("el archivo descargado no coincide", "downloaded file checksum mismatch").into();
     }
     Err(format!("{} {}: {}", tr("No se pudo descargar", "Could not download"), file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), last))
 }
@@ -733,8 +910,7 @@ fn fetch_range(url: &str, start: u64, len: usize) -> Result<Vec<u8>, String> {
         return Ok(Vec::new());
     }
     let end = start + (len as u64) - 1;
-    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).build();
-    let resp = agent.get(url).set("Range", &format!("bytes={}-{}", start, end)).call().map_err(|e| e.to_string())?;
+    let resp = http().get(url).set("Range", &format!("bytes={}-{}", start, end)).call().map_err(|e| e.to_string())?;
     if resp.status() != 206 {
         return Err(format!("server returned HTTP {} instead of 206 Partial Content", resp.status()));
     }
@@ -980,54 +1156,139 @@ fn sync_game_at(base: &str, key: Option<&[u8; 32]>, game_dir: &Path, patches: &[
     }
     let total: u64 = need.iter().map(|e| e.size).sum();
     log(&format!("{} files to get, {} MB", need.len(), total >> 20));
-    let (mut done, mut fetched) = (0u64, 0u32);
     let save_cache = |cache: &HashMap<String, String>| {
         let text: String = cache.iter().map(|(k, v)| format!("{}\t{}\n", k, v)).collect();
         let _ = std::fs::write(&cache_file, text);
     };
-    for e in &need {
-        let file = local(e);
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let fraction = |done: u64| if total == 0 { 1.0 } else { done as f64 / total as f64 };
-        let url = format!("{}files/{}", base, e.path.split('/').map(escape).collect::<Vec<_>>().join("/"));
-        let start = done;
-        let mut step = |n: u64| {
-            done += n;
-            progress(&format!("{} {}  ({} {} {} MB)", tr("Descargando", "Downloading"), name, done >> 20, tr("de", "of"), total >> 20), fraction(done));
-        };
-        let mut handled_by_delta = false;
-        if let Some(bl) = &e.blocks {
-            if file.is_file() {
-                match download_blocks(&url, &file, e.size, &e.sha, bl, &mut step) {
-                    Ok(DeltaOutcome::Patched { reused_blocks, fetched_blocks, fetched_bytes }) => {
-                        log(&format!("{}: delta-patched ({} blocks reused, {} fetched, {} KB)", e.path, reused_blocks, fetched_blocks, fetched_bytes >> 10));
-                        handled_by_delta = true;
+    let urls: Vec<String> = need.iter().map(|e| format!("{}files/{}", base, e.path.split('/').map(escape).collect::<Vec<_>>().join("/"))).collect();
+    let names: Vec<String> = need.iter().map(|e| local(e).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
+    let (tx, rx) = std::sync::mpsc::channel::<Fetched>();
+    let result = std::thread::scope(|s| {
+        let need = &need;
+        let urls = &urls;
+        let local = &local;
+        s.spawn(move || fetch_all(need, urls, local, tx));
+        let (mut done, mut fetched) = (0u64, 0u32);
+        let mut got = vec![0u64; need.len()];
+        let mut failure = None;
+        for ev in rx {
+            match ev {
+                Fetched::Bytes(i, n) => {
+                    got[i] += n;
+                    done += n;
+                    let shown = std::cmp::min(done, total);
+                    let fraction = if total == 0 { 1.0 } else { shown as f64 / total as f64 };
+                    progress(&format!("{} {}  ({} {} {} MB)", tr("Descargando", "Downloading"), names[i], shown >> 20, tr("de", "of"), total >> 20), fraction);
+                }
+                Fetched::File(i, note) => {
+                    let e = need[i];
+                    if let Some(note) = note {
+                        log(&note);
                     }
-                    Ok(DeltaOutcome::FallbackFull(why)) => {
-                        log(&format!("{}: delta fallback ({}), fetching full file", e.path, why));
-                    }
-                    Err(err) => {
-                        save_cache(&cache);
-                        log(&format!("sync delta failed: {}", err));
-                        return Err(err);
-                    }
+                    done += e.size.saturating_sub(got[i]);
+                    got[i] = e.size;
+                    fetched += 1;
+                    cache.insert(e.path.clone(), format!("{}|{}|{}", e.size, mtime(&local(e)), e.sha));
+                }
+                Fetched::Note(note) => log(&note),
+                Fetched::Failed(err) => {
+                    failure.get_or_insert(err);
                 }
             }
         }
-        if !handled_by_delta {
-            if let Err(err) = download(&url, &file, e.size, &e.sha, &mut step) {
-                save_cache(&cache);
-                log(&format!("sync failed: {}", err));
-                return Err(err);
-            }
+        match failure {
+            Some(err) => Err(err),
+            None => Ok(fetched),
         }
-        done = start + e.size;
-        fetched += 1;
-        cache.insert(e.path.clone(), format!("{}|{}|{}", e.size, mtime(&file), e.sha));
-    }
+    });
+    let fetched = match result {
+        Ok(n) => n,
+        Err(err) => {
+            save_cache(&cache);
+            log(&format!("sync failed: {}", err));
+            return Err(err);
+        }
+    };
     save_cache(&cache);
     log(&format!("game folder ready: {} downloaded", fetched));
     Ok(())
+}
+
+enum Fetched {
+    Bytes(usize, u64),
+    File(usize, Option<String>),
+    Note(String),
+    Failed(String),
+}
+
+fn fetch_one(e: &Entry, url: &str, file: &Path, i: usize, tx: &std::sync::mpsc::Sender<Fetched>, whole_only: bool) -> Result<Option<String>, String> {
+    let step = |n: u64| {
+        let _ = tx.send(Fetched::Bytes(i, n));
+    };
+    if let (Some(bl), false) = (&e.blocks, whole_only) {
+        if file.is_file() {
+            match download_blocks(url, file, e.size, &e.sha, bl, &mut |n| step(n))? {
+                DeltaOutcome::Patched { reused_blocks, fetched_blocks, fetched_bytes } => {
+                    return Ok(Some(format!("{}: delta-patched ({} blocks reused, {} fetched, {} KB)", e.path, reused_blocks, fetched_blocks, fetched_bytes >> 10)));
+                }
+                DeltaOutcome::FallbackFull(why) => {
+                    let _ = tx.send(Fetched::Note(format!("{}: delta fallback ({}), fetching full file", e.path, why)));
+                }
+            }
+        }
+    }
+    if e.size >= 2 * SEGMENT_SIZE {
+        match download_segmented(url, file, e.size, &e.sha, SEGMENT_SIZE, PARALLEL_DOWNLOADS, &step)? {
+            SegmentedOutcome::Done => return Ok(None),
+            SegmentedOutcome::RangeUnsupported(why) => {
+                let _ = tx.send(Fetched::Note(format!("{}: segmented fallback ({}), fetching in one stream", e.path, why)));
+            }
+        }
+    }
+    download(url, file, e.size, &e.sha, &mut |n| step(n)).map(|_| None)
+}
+
+fn fetch_all(need: &[&Entry], urls: &[String], local: &(dyn Fn(&Entry) -> PathBuf + Sync), tx: std::sync::mpsc::Sender<Fetched>) {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let (small, large): (Vec<usize>, Vec<usize>) = (0..need.len()).partition(|&i| need[i].size < 2 * SEGMENT_SIZE || (need[i].blocks.is_some() && local(need[i]).is_file()));
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for _ in 0..PARALLEL_DOWNLOADS {
+            let tx = tx.clone();
+            let (small, next, failed) = (&small, &next, &failed);
+            s.spawn(move || loop {
+                if failed.load(Ordering::Relaxed) {
+                    return;
+                }
+                let Some(&i) = small.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
+                match fetch_one(need[i], &urls[i], &local(need[i]), i, &tx, false) {
+                    Ok(note) => {
+                        let _ = tx.send(Fetched::File(i, note));
+                    }
+                    Err(err) => {
+                        failed.store(true, Ordering::Relaxed);
+                        let _ = tx.send(Fetched::Failed(err));
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    if failed.load(Ordering::Relaxed) {
+        return;
+    }
+    for i in large {
+        match fetch_one(need[i], &urls[i], &local(need[i]), i, &tx, true) {
+            Ok(note) => {
+                let _ = tx.send(Fetched::File(i, note));
+            }
+            Err(err) => {
+                let _ = tx.send(Fetched::Failed(err));
+                return;
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -2154,6 +2415,51 @@ pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn 
 }
 
 #[cfg(not(windows))]
+const UMU_URL: &str = "https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/umu-launcher-1.4.4-zipapp.tar";
+#[cfg(not(windows))]
+const UMU_SHA: &str = "eb590691841f7fad3fc3ad8fd5db4ccb87849fe7948e62b28ece7a4ee48cc851";
+#[cfg(not(windows))]
+const UMU_SIZE: u64 = 430080;
+
+#[cfg(not(windows))]
+fn find_in_path(name: &str, path: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    std::env::split_paths(&path?).map(|d| d.join(name)).find(|f| f.is_file())
+}
+
+#[cfg(not(windows))]
+fn ensure_umu_at(dir: &Path, url: &str, size: u64, sha: &str, path: Option<std::ffi::OsString>, progress: &dyn Fn(&str, f64)) -> Result<PathBuf, String> {
+    if let Some(found) = find_in_path("umu-run", path.clone()) {
+        return Ok(found);
+    }
+    let fail = |e: String| format!("{}: {}", tr("No se pudo instalar umu-run", "Could not install umu-run"), e);
+    if find_in_path("python3", path).is_none() {
+        return Err(fail(tr("umu-run necesita python3; instálalo con el gestor de paquetes de tu distribución", "umu-run needs python3; install it with your distribution's package manager").into()));
+    }
+    let exe = dir.join("umu").join("umu-run");
+    let stamp = dir.join("umu.sha256");
+    if exe.is_file() && std::fs::read_to_string(&stamp).map(|t| t.trim() == sha).unwrap_or(false) {
+        return Ok(exe);
+    }
+    std::fs::create_dir_all(dir).map_err(|e| fail(e.to_string()))?;
+    let tar = dir.join("umu-zipapp.tar");
+    let mut done = 0u64;
+    download(url, &tar, size, sha, &mut |n| {
+        done += n;
+        progress(tr("Descargando umu-run...", "Downloading umu-run..."), done as f64 / size.max(1) as f64);
+    })
+    .map_err(fail)?;
+    let _ = std::fs::remove_dir_all(dir.join("umu"));
+    let status = std::process::Command::new("tar").arg("xf").arg(&tar).arg("-C").arg(dir).status().map_err(|e| fail(e.to_string()))?;
+    let _ = std::fs::remove_file(&tar);
+    if !status.success() || !exe.is_file() {
+        return Err(fail(format!("tar: {}", status)));
+    }
+    std::fs::write(&stamp, sha).map_err(|e| fail(e.to_string()))?;
+    log(&format!("umu-run installed in {}", exe.display()));
+    Ok(exe)
+}
+
+#[cfg(not(windows))]
 pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
     progress(tr("Preparando Proton...", "Preparing Proton..."), -1.0);
     let helper = share_dir().join("GRPLauncher.exe");
@@ -2187,9 +2493,10 @@ pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn 
     let c = config();
     let prefix = if c.prefix.is_empty() { share_dir().join("prefix") } else { PathBuf::from(&c.prefix) };
     let win = |p: &Path| format!("Z:{}", p.to_string_lossy().replace('/', "\\"));
-    progress(tr("Iniciando el juego...", "Launching the game..."), -1.0);
     let (hist_user, hist_token) = session.split_once('.').unwrap_or((session, ""));
-    let mut cmd = std::process::Command::new("umu-run");
+    let umu = ensure_umu_at(&share_dir().join("umu"), UMU_URL, UMU_SIZE, UMU_SHA, std::env::var_os("PATH"), progress)?;
+    progress(tr("Iniciando el juego...", "Launching the game..."), -1.0);
+    let mut cmd = std::process::Command::new(&umu);
     cmd.env("WINEPREFIX", &prefix)
         .env("GAMEID", "umu-default")
         .env("PROTONPATH", &c.proton)
@@ -2206,7 +2513,7 @@ pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn 
         cmd.env("GRP_TUNNEL", "1");
     }
     let mut child = cmd.spawn().map_err(|e| format!("{}: {}", tr("No se pudo ejecutar umu-run (¿está instalado?)", "Could not run umu-run (is it installed?)"), e))?;
-    log(&format!("umu-run started, pid {}, prefix {}", child.id(), prefix.display()));
+    log(&format!("{} started, pid {}, prefix {}", umu.display(), child.id(), prefix.display()));
     progress(tr("En juego. Esta ventana volverá cuando cierres el juego.", "In game. This window will return when you close the game."), -1.0);
     playing();
     let running = std::sync::atomic::AtomicBool::new(true);
@@ -2904,6 +3211,205 @@ mod tests {
         sync_game_at(&base, None, &dir, &[], &|_, _| {}).unwrap();
         assert_eq!(std::fs::read(&local_file).unwrap(), new_data);
         assert!(!dir.join("Yeti.big.delta.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn serve_files(files: HashMap<String, Vec<u8>>, honor_range: bool) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let req_log = requests.clone();
+        let files = std::sync::Arc::new(files);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let (files, req_log) = (files.clone(), req_log.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let first = text.lines().next().unwrap_or("").to_string();
+                    let path = first.split(' ').nth(1).unwrap_or("").trim_start_matches('/').to_string();
+                    let range = text.lines().find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case("range").then(|| v.trim().trim_start_matches("bytes=").to_string())
+                    });
+                    req_log.lock().unwrap().push(format!("{} {}", path, range.clone().unwrap_or_default()));
+                    let Some(body) = files.get(&path) else {
+                        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        return;
+                    };
+                    match range.filter(|_| honor_range) {
+                        Some(spec) => {
+                            let (a, b) = spec.split_once('-').unwrap();
+                            let start: usize = a.parse().unwrap();
+                            let end: usize = if b.is_empty() { body.len() - 1 } else { std::cmp::min(b.parse().unwrap(), body.len() - 1) };
+                            let slice = &body[start..=end];
+                            let _ = stream.write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", start, end, body.len(), slice.len()).as_bytes());
+                            let _ = stream.write_all(slice);
+                        }
+                        None => {
+                            let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                            let _ = stream.write_all(body);
+                        }
+                    }
+                });
+            }
+        });
+        (base, requests)
+    }
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("grp-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn pattern(len: usize, seed: usize) -> Vec<u8> {
+        (0..len).map(|i| ((i * (seed * 2 + 1) + seed) % 253) as u8).collect()
+    }
+
+    #[test]
+    fn a_large_file_comes_down_in_parallel_segments() {
+        let dir = test_dir("segmented");
+        let data = pattern(10_000, 3);
+        let (base, reqs) = serve_files(HashMap::from([("big.bin".to_string(), data.clone())]), true);
+        let file = dir.join("big.bin");
+        let counted = std::sync::atomic::AtomicU64::new(0);
+        let out = download_segmented(&format!("{}big.bin", base), &file, data.len() as u64, &sha256_bytes(&data), 1024, 4, &|n| {
+            counted.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+        })
+        .unwrap();
+        assert!(matches!(out, SegmentedOutcome::Done));
+        assert_eq!(std::fs::read(&file).unwrap(), data);
+        assert_eq!(counted.into_inner(), data.len() as u64);
+        assert_eq!(reqs.lock().unwrap().len(), 10);
+        assert!(!dir.join("big.bin.part").exists());
+        assert!(!dir.join("big.bin.part.segs").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_segmented_download_resumes_after_the_part_an_older_launcher_left() {
+        let dir = test_dir("segmented-resume");
+        let data = pattern(10_000, 5);
+        let (base, reqs) = serve_files(HashMap::from([("big.bin".to_string(), data.clone())]), true);
+        let file = dir.join("big.bin");
+        std::fs::write(dir.join("big.bin.part"), &data[..3500]).unwrap();
+        download_segmented(&format!("{}big.bin", base), &file, data.len() as u64, &sha256_bytes(&data), 1024, 4, &|_| {}).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), data);
+        let mut got: Vec<String> = reqs.lock().unwrap().clone();
+        got.sort();
+        assert_eq!(got.len(), 7, "{:?}", got);
+        assert!(got.iter().all(|r| !r.ends_with(" 0-1023") && !r.ends_with(" 2048-3071")), "{:?}", got);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_segmented_download_keeps_the_segments_it_recorded() {
+        let dir = test_dir("segmented-recorded");
+        let data = pattern(4096, 7);
+        let (base, reqs) = serve_files(HashMap::from([("big.bin".to_string(), data.clone())]), true);
+        let file = dir.join("big.bin");
+        let mut part = vec![0u8; 4096];
+        part[2048..3072].copy_from_slice(&data[2048..3072]);
+        std::fs::write(dir.join("big.bin.part"), &part).unwrap();
+        std::fs::write(dir.join("big.bin.part.segs"), "2\n").unwrap();
+        download_segmented(&format!("{}big.bin", base), &file, data.len() as u64, &sha256_bytes(&data), 1024, 2, &|_| {}).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), data);
+        assert!(reqs.lock().unwrap().iter().all(|r| !r.ends_with(" 2048-3071")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_wrong_recorded_segment_costs_one_more_round_not_a_broken_file() {
+        let dir = test_dir("segmented-bad");
+        let data = pattern(4096, 9);
+        let (base, _) = serve_files(HashMap::from([("big.bin".to_string(), data.clone())]), true);
+        let file = dir.join("big.bin");
+        std::fs::write(dir.join("big.bin.part"), vec![0u8; 4096]).unwrap();
+        std::fs::write(dir.join("big.bin.part.segs"), "0\n1\n").unwrap();
+        download_segmented(&format!("{}big.bin", base), &file, data.len() as u64, &sha256_bytes(&data), 1024, 2, &|_| {}).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), data);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_server_without_ranges_sends_the_large_file_back_to_one_stream() {
+        let dir = test_dir("segmented-norange");
+        let data = pattern(4096, 11);
+        let (base, _) = serve_files(HashMap::from([("big.bin".to_string(), data.clone())]), false);
+        let file = dir.join("big.bin");
+        let out = download_segmented(&format!("{}big.bin", base), &file, data.len() as u64, &sha256_bytes(&data), 1024, 2, &|_| {}).unwrap();
+        assert!(matches!(out, SegmentedOutcome::RangeUnsupported(_)));
+        assert!(!dir.join("big.bin.part").exists());
+        assert!(!dir.join("big.bin.part.segs").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn many_files_come_down_together_and_the_progress_ends_at_the_total() {
+        let dir = test_dir("parallel-sync");
+        let mut files = HashMap::new();
+        let mut manifest = String::from("vault 1764000003\n");
+        let mut total = 0usize;
+        for i in 0..24 {
+            let data = pattern(500 + i * 97, i);
+            total += data.len();
+            manifest.push_str(&format!("f {} {} dir{}/file {}.pk\n", sha256_bytes(&data), data.len(), i % 3, i));
+            files.insert(format!("files/dir{}/file%20{}.pk", i % 3, i), data);
+        }
+        files.insert("manifest.txt".to_string(), manifest.clone().into_bytes());
+        let (base, _) = serve_files(files.clone(), true);
+        std::fs::create_dir_all(dir.join("dir1")).unwrap();
+        std::fs::write(dir.join("dir1").join("file 1.pk.part"), &files["files/dir1/file%201.pk"][..100]).unwrap();
+        let last = std::sync::Mutex::new((String::new(), 0.0));
+        sync_game_at(&base, None, &dir, &[], &|msg, f| *last.lock().unwrap() = (msg.to_string(), f)).unwrap();
+        for i in 0..24 {
+            let path = dir.join(format!("dir{}", i % 3)).join(format!("file {}.pk", i));
+            assert_eq!(std::fs::read(&path).unwrap(), files[&format!("files/dir{}/file%20{}.pk", i % 3, i)]);
+        }
+        let (msg, fraction) = last.into_inner().unwrap();
+        assert!(fraction <= 1.0, "{}", fraction);
+        assert!(msg.contains(&format!("{} ", total >> 20)), "{}", msg);
+        let cache = std::fs::read_to_string(dir.join(".grp-files")).unwrap();
+        assert_eq!(cache.lines().count(), 24);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn umu_run_comes_from_the_path_or_is_installed_once_from_the_pinned_release() {
+        let dir = test_dir("umu");
+        let bin = dir.join("bin");
+        let src = dir.join("src").join("umu");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(bin.join("python3"), "").unwrap();
+        std::fs::write(src.join("umu-run"), "#!/usr/bin/env python3\n").unwrap();
+        let tar = dir.join("umu.tar");
+        assert!(std::process::Command::new("tar").arg("cf").arg(&tar).arg("-C").arg(dir.join("src")).arg("umu").status().unwrap().success());
+        let bytes = std::fs::read(&tar).unwrap();
+        let sha = sha256_bytes(&bytes);
+        let (base, reqs) = serve_files(HashMap::from([("umu.tar".to_string(), bytes.clone())]), true);
+        let url = format!("{}umu.tar", base);
+        let home = dir.join("share");
+        let path = Some(std::ffi::OsString::from(bin.as_os_str()));
+
+        let got = ensure_umu_at(&home, &url, bytes.len() as u64, &sha, path.clone(), &|_, _| {}).unwrap();
+        assert_eq!(got, home.join("umu").join("umu-run"));
+        assert!(got.is_file());
+        assert!(!home.join("umu-zipapp.tar").exists());
+        assert_eq!(ensure_umu_at(&home, &url, bytes.len() as u64, &sha, path.clone(), &|_, _| {}).unwrap(), got);
+        assert_eq!(reqs.lock().unwrap().len(), 1);
+
+        std::fs::write(bin.join("umu-run"), "").unwrap();
+        assert_eq!(ensure_umu_at(&home, &url, bytes.len() as u64, &sha, path, &|_, _| {}).unwrap(), bin.join("umu-run"));
+
+        let no_python = Some(std::ffi::OsString::from(dir.join("nothing").as_os_str()));
+        assert!(ensure_umu_at(&dir.join("share2"), &url, bytes.len() as u64, &sha, no_python, &|_, _| {}).unwrap_err().contains("python3"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
