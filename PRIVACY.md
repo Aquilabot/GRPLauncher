@@ -37,14 +37,19 @@ only when you use it:
   The game server also keeps a summary of each match the same way: the ping, jitter and loss of each player, when
   they joined, how long until they deployed, and how they left.
 
+- **Anti-cheat**: to play, the launcher sends anti-cheat data tied to your account: a machine fingerprint (salted
+  hashes of the OS machine id, the board's UUID and serials, the disk serial, physical MACs, NVIDIA GPU UUIDs and an
+  install id), the modules loaded in the game, the game's executable memory and threads that belong to no module, and
+  integrity checks (with the GPU vendor).
+- No third-party code in the game process; common overlays are fine.
+
 As with any connection, the server sees your IP address; it keeps it in its access log.
 
 What the launcher keeps on your computer: the nickname (never the password), the folder and the resolution you
 chose (client improvements and frame cap included), the number of the last news entry you saw, a log of its own actions, and the game files. On Windows they are next to the program; on Linux in
 `~/.config/GRPLauncher` and `~/.local/share/GRPLauncher`.
 
-It has no analytics or advertising, sends nothing but the game's own crash reports and the anonymous usage data
-(above), and it contacts no other system. This program
+It has no analytics or advertising and contacts no other system. This program
 will not transfer any information to other networked systems unless specifically requested by the user or the
 person installing or operating it.
 
