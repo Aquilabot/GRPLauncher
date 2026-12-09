@@ -22,10 +22,11 @@ impl Attester {
             None
         } else {
             let stop_c = Arc::clone(&stop);
+            let challenge = format!("op=challenge&gpu={}", crate::machine::gpu_vendor());
             Some(std::thread::spawn(move || {
                 let mut wait = FIRST_AFTER;
                 while sleep_unless_stopped(&stop_c, wait) {
-                    wait = match round(&game_dir, &stop_c, |form| post(&name, &token, form)) {
+                    wait = match round(&game_dir, &stop_c, &challenge, |form| post(&name, &token, form)) {
                         Ok(answer) => {
                             log(&format!("attest: {}", answer));
                             EVERY
@@ -72,11 +73,11 @@ fn post(name: &str, token: &str, form: &str) -> Result<String, String> {
     }
 }
 
-fn round<F>(game_dir: &Path, stop: &AtomicBool, mut send: F) -> Result<String, String>
+fn round<F>(game_dir: &Path, stop: &AtomicBool, challenge: &str, mut send: F) -> Result<String, String>
 where
     F: FnMut(&str) -> Result<String, String>,
 {
-    let challenge = send("op=challenge")?;
+    let challenge = send(challenge)?;
     let Some(rest) = challenge.strip_prefix("OK ") else { return Ok(challenge) };
     let dir = game_dir.join(crate::integrity::DIR);
     let _ = std::fs::create_dir_all(&dir);
@@ -131,9 +132,9 @@ mod tests {
             String::new()
         });
         let mut forms = Vec::new();
-        let r = round(&dir, &stop, |form| {
+        let r = round(&dir, &stop, "op=challenge&gpu=amd", |form| {
             forms.push(form.to_string());
-            Ok(if form == "op=challenge" { "OK 1a2b3c4d 00112233445566778899aabbccddeeff e:1:4096 d:2:4096".into() } else { "OK".into() })
+            Ok(if form == "op=challenge&gpu=amd" { "OK 1a2b3c4d 00112233445566778899aabbccddeeff e:1:4096 d:2:4096".into() } else { "OK".into() })
         });
         assert_eq!(r, Ok("OK".to_string()));
         assert_eq!(game.join().unwrap().trim(), "1a2b3c4d 00112233445566778899aabbccddeeff e:1:4096 d:2:4096");
@@ -148,9 +149,9 @@ mod tests {
         let t = dir.join(crate::integrity::DIR);
         std::fs::write(t.join("attest.out"), "old 1 2 3\n").unwrap();
         let stop = AtomicBool::new(true);
-        let r = round(&dir, &stop, |_| Ok("OK newid 00112233445566778899aabbccddeeff e:1:4096".into()));
+        let r = round(&dir, &stop, "op=challenge", |_| Ok("OK newid 00112233445566778899aabbccddeeff e:1:4096".into()));
         assert_eq!(r, Err("game closed before the answer".to_string()));
-        let r = round(&dir, &stop, |_| Ok("ERR off".into()));
+        let r = round(&dir, &stop, "op=challenge", |_| Ok("ERR off".into()));
         assert_eq!(r, Ok("ERR off".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -311,6 +311,60 @@ fn macs() -> Vec<String> {
     out
 }
 
+pub fn gpu_vendors<S: AsRef<str>>(device_ids: &[S]) -> String {
+    let mut found: Vec<&str> = device_ids
+        .iter()
+        .filter_map(|id| {
+            let up = id.as_ref().to_ascii_uppercase();
+            let at = up.find("VEN_")?;
+            let ven = up.get(at + 4..at + 8)?;
+            Some(match ven {
+                "10DE" => "nvidia",
+                "1002" | "1022" => "amd",
+                "8086" => "intel",
+                "0000" => return None,
+                _ => "other",
+            })
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    if found.is_empty() {
+        "unknown".into()
+    } else {
+        found.join("+")
+    }
+}
+
+pub fn gpu_vendor() -> String {
+    gpu_vendors(&display_device_ids())
+}
+
+#[cfg(windows)]
+fn display_device_ids() -> Vec<String> {
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
+    let mut out = Vec::new();
+    for i in 0..16u32 {
+        let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        if unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut dd, 0) } == 0 {
+            break;
+        }
+        let end = dd.DeviceID.iter().position(|&c| c == 0).unwrap_or(dd.DeviceID.len());
+        out.push(String::from_utf16_lossy(&dd.DeviceID[..end]));
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn display_device_ids() -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir("/sys/class/drm") else { return Vec::new() };
+    rd.filter_map(Result::ok)
+        .filter_map(|e| std::fs::read_to_string(e.path().join("device/vendor")).ok())
+        .map(|v| format!("VEN_{}", v.trim().trim_start_matches("0x")))
+        .collect()
+}
+
 const MAX_GPUS: usize = 2;
 
 pub fn gpu_uuid_line(information: &str) -> Option<String> {
@@ -485,6 +539,17 @@ mod tests {
         let b = install_id(&dir).unwrap();
         assert_ne!(a, b);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_gpu_vendor_comes_from_the_pci_vendor_of_each_display_device() {
+        let wine = ["PCI\\VEN_0000&DEV_0000&SUBSYS_00000000&REV_00", "PCI\\VEN_1002&DEV_7550&SUBSYS_00000000&REV_00"];
+        assert_eq!(gpu_vendors(&wine), "amd");
+        let optimus = ["PCI\\VEN_8086&DEV_9A49", "PCI\\VEN_10de&DEV_2520", "PCI\\VEN_8086&DEV_9A49"];
+        assert_eq!(gpu_vendors(&optimus), "intel+nvidia");
+        assert_eq!(gpu_vendors(&["PCI\\VEN_1AB8&DEV_0010", "ROOT\\BasicDisplay"]), "other");
+        assert_eq!(gpu_vendors::<&str>(&[]), "unknown");
+        assert_eq!(gpu_vendors(&["VEN_10"]), "unknown");
     }
 
     #[test]
