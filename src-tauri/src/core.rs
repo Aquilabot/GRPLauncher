@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 45;
+pub const VERSION: u32 = 46;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -2296,12 +2296,56 @@ fn start_tunnel(account: &str, session: &str, enabled: bool) -> Option<grp_tunne
     }
 }
 
-fn wine_app_overrides(dxvk: bool) -> [(&'static str, Option<&'static str>); 2] {
-    [("version", Some("native,builtin")), ("d3d9", if dxvk { Some("native,builtin") } else { None })]
+fn wine_app_overrides(dxvk: bool, shader_compiler: bool) -> [(&'static str, Option<&'static str>); 4] {
+    let native = |on: bool| if on { Some("native,builtin") } else { None };
+    [("version", Some("native,builtin")), ("d3d9", native(dxvk)), ("d3dcompiler_43", native(shader_compiler)), ("d3dx9_43", native(shader_compiler))]
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+struct ShaderDll {
+    cab: &'static str,
+    member: &'static str,
+    file: &'static str,
+    sha256: &'static str,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+const SHADER_DLLS: [ShaderDll; 2] = [
+    ShaderDll { cab: "Jun2010_D3DCompiler_43_x86.cab", member: "D3DCompiler_43.dll", file: "d3dcompiler_43.dll", sha256: "2f23182ec6f4889397ac4bf03d62536136c5bdba825c7d2c4ef08c827f3a8a1c" },
+    ShaderDll { cab: "Jun2010_d3dx9_43_x86.cab", member: "d3dx9_43.dll", file: "d3dx9_43.dll", sha256: "0b28546be22c71834501f7d7185ede5d79742457331c7ee09efc14490dd64f5f" },
+];
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn place_shader_compiler(game_dir: &Path) -> Result<(), String> {
+    for d in &SHADER_DLLS {
+        let to = game_dir.join(d.file);
+        if sha256_file(&to).is_ok_and(|h| h == d.sha256) {
+            continue;
+        }
+        let cab_path = game_dir.join("DXRedist").join(d.cab);
+        let part = game_dir.join(format!("{}.part", d.file));
+        let extracted = (|| -> Result<(), String> {
+            let mut cab = cab::Cabinet::new(std::fs::File::open(&cab_path).map_err(|e| format!("{}: {}", cab_path.display(), e))?).map_err(|e| format!("{}: {}", d.cab, e))?;
+            let mut reader = cab.read_file(d.member).map_err(|e| format!("{} in {}: {}", d.member, d.cab, e))?;
+            let mut out = std::fs::File::create(&part).map_err(|e| format!("{}: {}", part.display(), e))?;
+            std::io::copy(&mut reader, &mut out).map_err(|e| format!("{} from {}: {}", d.member, d.cab, e))?;
+            Ok(())
+        })();
+        let checked = extracted.and_then(|()| match sha256_file(&part) {
+            Ok(h) if h == d.sha256 => std::fs::rename(&part, &to).map_err(|e| format!("{}: {}", to.display(), e)),
+            Ok(h) => Err(format!("{} from {} has sha256 {}", d.member, d.cab, h)),
+            Err(e) => Err(format!("{}: {}", part.display(), e)),
+        });
+        if let Err(e) = checked {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
-fn set_wine_app_overrides(dxvk: bool) -> Result<(), String> {
+fn set_wine_app_overrides(dxvk: bool, shader_compiler: bool) -> Result<(), String> {
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ};
     let wide = |t: &str| -> Vec<u16> { t.encode_utf16().chain(Some(0)).collect() };
@@ -2312,7 +2356,7 @@ fn set_wine_app_overrides(dxvk: bool) -> Result<(), String> {
         return Err(format!("RegCreateKeyExW {}", status));
     }
     let mut failed = None;
-    for (dll, value) in wine_app_overrides(dxvk) {
+    for (dll, value) in wine_app_overrides(dxvk, shader_compiler) {
         let name = wide(dll);
         let status = match value {
             Some(v) => {
@@ -2378,8 +2422,15 @@ pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn 
         cmd.env("GRP_HISTORY_URL", base_url()).env("GRP_HISTORY_USER", hist_user).env("GRP_HISTORY_TOKEN", hist_token);
     }
     if let Some(wine) = wine_version() {
-        match set_wine_app_overrides(dxvk) {
-            Ok(()) => log(&format!("running under Wine {}: {} loads version.dll{} from its folder (AppDefaults DllOverrides)", wine, GAME_EXE, if dxvk { " and d3d9.dll" } else { "" })),
+        let shader_compiler = match place_shader_compiler(game_dir) {
+            Ok(()) => true,
+            Err(e) => {
+                log(&format!("shader compiler not placed ({}): shaders missing from the cache show red under Wine", e));
+                false
+            }
+        };
+        match set_wine_app_overrides(dxvk, shader_compiler) {
+            Ok(()) => log(&format!("running under Wine {}: {} loads version.dll{}{} from its folder (AppDefaults DllOverrides)", wine, GAME_EXE, if dxvk { ", d3d9.dll" } else { "" }, if shader_compiler { ", d3dcompiler_43.dll and d3dx9_43.dll" } else { "" })),
             Err(e) => log(&format!("running under Wine {}: AppDefaults DllOverrides not written ({}), Wine may load its own version.dll", wine, e)),
         }
     }
@@ -2559,8 +2610,31 @@ mod tests {
 
     #[test]
     fn under_wine_the_game_loads_our_version_dll_and_dxvk_from_its_folder() {
-        assert_eq!(wine_app_overrides(false), [("version", Some("native,builtin")), ("d3d9", None)]);
-        assert_eq!(wine_app_overrides(true), [("version", Some("native,builtin")), ("d3d9", Some("native,builtin"))]);
+        let n = Some("native,builtin");
+        assert_eq!(wine_app_overrides(false, false), [("version", n), ("d3d9", None), ("d3dcompiler_43", None), ("d3dx9_43", None)]);
+        assert_eq!(wine_app_overrides(true, true), [("version", n), ("d3d9", n), ("d3dcompiler_43", n), ("d3dx9_43", n)]);
+    }
+
+    #[test]
+    fn under_wine_the_shader_compiler_comes_out_of_the_games_directx_cabs() {
+        let Some(redist) = std::env::var_os("GRP_TEST_DXREDIST") else { return };
+        let dir = std::env::temp_dir().join(format!("grp-shader-dlls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("DXRedist")).unwrap();
+        for d in &SHADER_DLLS {
+            std::fs::copy(Path::new(&redist).join(d.cab), dir.join("DXRedist").join(d.cab)).unwrap();
+        }
+        std::fs::write(dir.join("d3dx9_43.dll"), b"stale").unwrap();
+        place_shader_compiler(&dir).unwrap();
+        for d in &SHADER_DLLS {
+            assert_eq!(sha256_file(&dir.join(d.file)).unwrap(), d.sha256);
+            assert!(!dir.join(format!("{}.part", d.file)).exists());
+        }
+        std::fs::remove_file(dir.join("DXRedist").join(SHADER_DLLS[0].cab)).unwrap();
+        place_shader_compiler(&dir).unwrap();
+        std::fs::remove_file(dir.join(SHADER_DLLS[0].file)).unwrap();
+        assert!(place_shader_compiler(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn slot_fixture(name: &str) -> (PathBuf, SlotPatch) {
