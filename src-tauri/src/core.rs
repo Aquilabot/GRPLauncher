@@ -19,7 +19,7 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if english() { en } else { es }
 }
 
-pub const VERSION: u32 = 46;
+pub const VERSION: u32 = 47;
 pub const GAME_EXE: &str = "GhostReconPhantoms.exe";
 pub const DEFAULT_TUNNEL_KEY: &str = "5daa8847d9bb184252e8a942c830ac0a7814103574cd35a69e5464cd121d046f";
 
@@ -2134,9 +2134,11 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
         return Err(tr("Las mejoras del cliente son obligatorias para jugar.", "Client improvements are required to play.").to_string());
     }
     let started = std::time::SystemTime::now();
+    let crash_run = crate::crash::run_id(started);
     let integrity_watch = crate::integrity::Watcher::start(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string());
     let attester = crate::attest::Attester::start(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string());
-    let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), o.tunnel, progress, playing);
+    let r = run_game(game_dir, &format!("{}.{}", a[1], a[2]), o.tunnel, &crash_run, progress, playing);
+    crate::crash::note_exit(game_dir, started, LAST_EXIT.load(std::sync::atomic::Ordering::Relaxed), &crash_run, a[1]);
     attester.finish();
     integrity_watch.finish();
     let r = match r {
@@ -2150,7 +2152,6 @@ pub fn play(name: &str, password: &str, remember: bool, game_dir: &Path, o: &Pla
         }
         other => other,
     };
-    crate::crash::note_exit(game_dir, started, LAST_EXIT.load(std::sync::atomic::Ordering::Relaxed));
     crate::crash::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5));
     crate::telemetry::send_soon(game_dir.to_path_buf(), a[1].to_string(), a[2].to_string(), Duration::from_secs(5), None);
     r
@@ -2394,7 +2395,7 @@ fn wine_version() -> Option<String> {
 }
 
 #[cfg(windows)]
-pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
+pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, crash_run: &str, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
     ensure_directx(game_dir, progress)?;
     let dxvk = is_dxvk_file(&game_dir.join(DXVK_DLL));
     let dxvk_log = game_dir.join(DXVK_LOG);
@@ -2413,6 +2414,7 @@ pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn 
     };
     let mut cmd = std::process::Command::new(game_dir.join(GAME_EXE));
     cmd.current_dir(game_dir)
+        .env("GRP_CRASH_RUN", crash_run)
         .arg("/ForceDefaultSandbox=true")
         .arg(format!("/Sandbox={}", sandbox))
         .arg(format!("/Port={}", lobby_port))
@@ -2511,7 +2513,7 @@ fn ensure_umu_at(dir: &Path, url: &str, size: u64, sha: &str, path: Option<std::
 }
 
 #[cfg(not(windows))]
-pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
+pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, crash_run: &str, progress: &dyn Fn(&str, f64), playing: &dyn Fn()) -> Result<(), String> {
     progress(tr("Preparando Proton...", "Preparing Proton..."), -1.0);
     let helper = share_dir().join("GRPLauncher.exe");
     let _ = std::fs::create_dir_all(share_dir());
@@ -2549,6 +2551,7 @@ pub fn run_game(game_dir: &Path, session: &str, tunnel_on: bool, progress: &dyn 
     progress(tr("Iniciando el juego...", "Launching the game..."), -1.0);
     let mut cmd = std::process::Command::new(&umu);
     cmd.env("WINEPREFIX", &prefix)
+        .env("GRP_CRASH_RUN", crash_run)
         .env("GAMEID", "umu-default")
         .env("PROTONPATH", &c.proton)
         .env("WINEDLLOVERRIDES", "version=n,b")

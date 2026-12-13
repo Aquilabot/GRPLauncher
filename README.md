@@ -84,7 +84,7 @@ Tauri 2 application: the window is plain HTML/JS in `ui/`, and the backend logic
   holds up the game, and failures only go to `launcher.log`), it looks for `BloombergReports/Exception_*.breport` in the
   game folder (and `Exception_*.txt` next to the game) younger than 14 days and not listed in `crash-sent.txt` (in the
   settings folder), and sends up to 3, newest first, to `POST /crash` with the session token: the report, its minidump
-  (`Exception_*__.dmp.gz` or `.dmp`, left out over 2 MB), the last 200 lines of `grp-client.log` (or of
+  (`Exception_*__.dmp.gz` or `.dmp`, left out over 2 MiB after compression), up to 200 lines of `grp-client.log` (or of
   `grp-client.prev.log` when that one was written closer to the report), the launcher's version and the first 8 hex of
   `version.dll`'s sha256, all in URL-safe base64. A report the server stored, or refused for good (`ERR name`, `size`,
   `data`, `empty`), goes into `crash-sent.txt`; anything else (`ERR slow`, network) is tried again on the next pass.
@@ -94,6 +94,9 @@ Tauri 2 application: the window is plain HTML/JS in `ui/`, and the backend logic
   exits normally" line, `play` writes `Exception_GRPExit_<code>_<UTC date>.txt` next to the game (exit code, seconds
   played, and the last 1 MB of the game's newest `Logs/main_*.dlog`) and it goes out on the same pass with the tail of
   `grp-client.log`. On Linux the Windows helper ends with the game's exit code, so `umu-run` passes it on.
+  From version 47, the log can start with a module inventory from the same run. Its pending copy stays beside the
+  report until delivery or expiry and is only sent for the original account. The launcher tries gzip for reports and
+  raw dumps between 2 and 32 MiB. If the report still exceeds the limit, it sends the available context instead.
   When the game exits and a report written during that run carries three or more `Out of video memory` lines, `play` returns an error that says so and what to lower (textures, resolution; Proton or DXVK on Linux), and `launcher.log` notes it.
 - `telemetry.rs`: anonymous usage data (launcher 28). `version.dll` (`telemetry.c`) writes each run of the game to
   `grp-telemetry/session-<unix>.json` in the game folder, every 30 s. 5 s after the game exits (and 8 s after a

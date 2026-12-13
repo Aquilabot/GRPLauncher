@@ -1,4 +1,4 @@
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -11,16 +11,25 @@ const LOG_LINES: usize = 200;
 const MAX_AGE: Duration = Duration::from_secs(14 * 86400);
 const PER_PASS: usize = 3;
 
+fn enabled() -> bool {
+    crate::core::settings().get("crashreports").map(String::as_str) != Some("0") && std::env::var_os("GRP_NO_CRASH_REPORTS").is_none()
+}
+
+pub fn run_id(started: SystemTime) -> String {
+    if !enabled() { return String::new(); }
+    format!("{:016x}", started.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64)
+}
+
 pub fn send_soon(game_dir: PathBuf, name: String, token: String, delay: Duration) {
-    let off = crate::core::settings().get("crashreports").map(String::as_str) == Some("0") || std::env::var_os("GRP_NO_CRASH_REPORTS").is_some();
-    if name.is_empty() || token.is_empty() || off {
+    if name.is_empty() || token.is_empty() || !enabled() {
         return;
     }
+    let before = SystemTime::now();
     std::thread::spawn(move || {
         std::thread::sleep(delay);
         static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _g = ONE_AT_A_TIME.lock();
-        send_pending(&game_dir, &name, &token);
+        send_pending(&game_dir, &name, &token, before);
     });
 }
 
@@ -45,14 +54,97 @@ const EXIT_ANNOUNCED: &[u8] = b"logs its normal exit";
 const EXIT_MARK: &[u8] = b"game exits normally";
 const GAME_LOG_TAIL: u64 = 1 << 20;
 
-pub fn note_exit(game_dir: &Path, started: SystemTime, code: i32) {
+pub fn note_exit(game_dir: &Path, started: SystemTime, code: i32, run: &str, account: &str) {
+    if run.is_empty() { return; }
     let now = SystemTime::now();
-    let Some(text) = exit_report(game_dir, started, now, code) else { return };
-    let name = format!("Exception_GRPExit_{}_{}.txt", code, stamp(now));
-    match std::fs::write(game_dir.join(&name), text) {
-        Ok(()) => log(&format!("game closed without its own report (code {}): {} written", code, name)),
-        Err(e) => log(&format!("game closed without its own report (code {}): {} not written: {}", code, name, e)),
+    if let Some(text) = exit_report(game_dir, started, now, code) {
+        let name = format!("Exception_GRPExit_{}_{}.txt", code, stamp(now));
+        match std::fs::write(game_dir.join(&name), text) {
+            Ok(()) => log(&format!("game closed without its own report (code {}): {} written", code, name)),
+            Err(e) => log(&format!("game closed without its own report (code {}): {} not written: {}", code, name, e)),
+        }
     }
+    let dir = game_dir.join(crate::integrity::DIR);
+    let snapshot = dir.join(format!("diag-{run}.json"));
+    let _ = std::fs::remove_file(dir.join(format!("diag-{run}.json.tmp")));
+    let Some(info) = module_info(&snapshot, run) else {
+        let _ = std::fs::remove_file(snapshot);
+        return;
+    };
+    for r in pending(game_dir, &[], now).into_iter().filter(|r| r.modified >= started) {
+        let tail = if modified_since(&game_dir.join("grp-client.log"), started) {
+            read_tail(&game_dir.join("grp-client.log"))
+        } else { Vec::new() };
+        if let Err(e) = save_log(&r, account, &info, &tail) {
+            log(&format!("could not save crash context: {e}"));
+        }
+    }
+    let _ = std::fs::remove_file(snapshot);
+}
+
+fn module_info(snapshot: &Path, run: &str) -> Option<Vec<u8>> {
+    let meta = snapshot.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > 192 << 10 { return None; }
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(snapshot).ok()?).ok()?;
+    if data.get("run")?.as_str()? != run { return None; }
+    let modules = data.get("modules")?.as_array()?;
+    if modules.is_empty() || modules.len() > 256 { return None; }
+    let mut safe = Vec::new();
+    for m in modules {
+        let Some(sha) = m["sha256"].as_str() else { continue };
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) || !matches!(m["origin"].as_str(), Some("game" | "other")) {
+            continue;
+        }
+        let mut row = serde_json::json!({"sha256": sha, "origin": m["origin"]});
+        for key in ["size", "base", "imageSize", "age"] {
+            if let Some(n) = m[key].as_u64() { row[key] = n.into(); }
+        }
+        for key in ["name", "pdb", "guid", "OriginalFilename", "CompanyName", "ProductName", "FileVersion", "signature", "signer"] {
+            if let Some(v) = m[key].as_str().filter(|v| v.len() <= 164 && !v.contains(['/', '\\', ':']) && v.bytes().all(|b| (32..=126).contains(&b))) {
+                row[key] = v.into();
+            }
+        }
+        if row["name"].is_string() { safe.push(row); }
+    }
+    if safe.is_empty() { return None; }
+    let truncated = data["truncated"] == true || safe.len() != modules.len();
+    serde_json::to_vec(&serde_json::json!({"run": run, "modules": safe, "truncated": truncated})).ok()
+}
+
+const MODULES: &[u8] = b"GRP-Modules/1 ";
+
+fn saved_log(r: &Report) -> PathBuf {
+    r.report.with_file_name(format!("{}.grp-log", file_name(&r.report)))
+}
+
+fn save_log(r: &Report, account: &str, info: &[u8], tail: &[u8]) -> std::io::Result<()> {
+    let path = saved_log(r);
+    let tmp = path.with_extension("grp-log.tmp");
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    writeln!(file, "{}", account.to_ascii_lowercase())?;
+    file.write_all(MODULES)?;
+    file.write_all(info)?;
+    file.write_all(b"\n")?;
+    let room = MAX_LOG.saturating_sub(MODULES.len() + info.len() + 1);
+    file.write_all(&tail[tail.len().saturating_sub(room)..])?;
+    drop(file);
+    std::fs::rename(tmp, path)
+}
+
+fn attached_log(r: &Report, account: &str) -> std::io::Result<Option<Vec<u8>>> {
+    let path = saved_log(r);
+    let meta = match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    if !meta.is_file() || meta.len() > MAX_LOG as u64 + 256 || meta.modified()? < r.modified { return Ok(None); }
+    let bytes = std::fs::read(path)?;
+    let Some(end) = bytes.iter().position(|b| *b == b'\n') else { return Ok(None) };
+    let (owner, log) = (&bytes[..end], &bytes[end + 1..]);
+    if !owner.eq_ignore_ascii_case(account.as_bytes()) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    Ok((log.starts_with(MODULES) && log.len() <= MAX_LOG).then(|| log.to_vec()))
 }
 
 fn contains(buf: &[u8], what: &[u8]) -> bool {
@@ -129,23 +221,52 @@ fn stamp(t: SystemTime) -> String {
     format!("{:04}_{:02}_{:02}_{:02}h{:02}m{:02}s_UTC", y, m, d, rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-fn send_pending(game_dir: &Path, name: &str, token: &str) {
+fn send_pending(game_dir: &Path, name: &str, token: &str, before: SystemTime) {
+    clean_expired_context(game_dir, before);
     let sent = read_sent();
     let todo = pending(game_dir, &sent, SystemTime::now());
     if todo.is_empty() {
         return;
     }
     let dll = dll_hash(game_dir);
-    for r in todo.into_iter().take(PER_PASS) {
+    let mut attempts = 0;
+    for r in todo.into_iter().filter(|r| r.modified <= before) {
+        if attempts == PER_PASS { break; }
+        let saved = match attached_log(&r, name) {
+            Ok(log) => log,
+            Err(_) => continue,
+        };
+        attempts += 1;
         let file = file_name(&r.report);
-        match send_one(game_dir, &r, name, token, &dll) {
+        match send_one(game_dir, &r, name, token, &dll, saved) {
             Ok(answer) => {
                 log(&format!("crash report {}: {}", file, answer));
                 mark_sent(&file);
+                let _ = std::fs::remove_file(saved_log(&r));
             }
             Err(e) => {
                 log(&format!("crash report {} not sent, tried again later: {}", file, e));
                 return;
+            }
+        }
+    }
+}
+
+fn clean_expired_context(game_dir: &Path, now: SystemTime) {
+    for dir in [game_dir.to_path_buf(), game_dir.join("BloombergReports"), game_dir.join(crate::integrity::DIR)] {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let file = e.file_name();
+            let name = file.to_string_lossy();
+            let base = name.strip_suffix(".tmp").unwrap_or(&name);
+            let ours = if dir.ends_with(crate::integrity::DIR) {
+                base.strip_prefix("diag-").and_then(|s| s.strip_suffix(".json"))
+                    .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            } else {
+                base.strip_suffix(".grp-log").is_some_and(|s| is_report(s, dir != game_dir))
+            };
+            if ours && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > MAX_AGE)) {
+                let _ = std::fs::remove_file(e.path());
             }
         }
     }
@@ -233,7 +354,11 @@ fn log_tail(game_dir: &Path, at: SystemTime) -> Vec<u8> {
         .filter_map(|p| distance(&p).map(|d| (d, p)))
         .min_by_key(|(d, _)| *d);
     let Some((_, file)) = best else { return Vec::new() };
-    let Ok(mut f) = std::fs::File::open(&file) else { return Vec::new() };
+    read_tail(&file)
+}
+
+fn read_tail(file: &Path) -> Vec<u8> {
+    let Ok(mut f) = std::fs::File::open(file) else { return Vec::new() };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let start = len.saturating_sub(MAX_LOG as u64);
     if f.seek(SeekFrom::Start(start)).is_err() {
@@ -270,13 +395,32 @@ fn b64(data: &[u8]) -> String {
     s
 }
 
-fn send_one(game_dir: &Path, r: &Report, name: &str, token: &str, dll: &str) -> Result<String, String> {
-    let file = file_name(&r.report);
-    let size = std::fs::metadata(&r.report).map(|m| m.len()).map_err(|e| e.to_string())?;
-    if size > MAX_FILE {
-        return Ok(format!("not sent, {} bytes is over the server's cap", size));
+fn bounded_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || meta.len() > 32 << 20 { return Ok(None); }
+    let mut src = std::fs::File::open(path)?.take(meta.len() + 1);
+    let mut out = Vec::new();
+    if meta.len() <= MAX_FILE {
+        src.read_to_end(&mut out)?;
+    } else {
+        if path.extension().is_some_and(|e| e == "gz") { return Ok(None); }
+        flate2::read::GzEncoder::new(&mut src, flate2::Compression::fast()).take(MAX_FILE + 1).read_to_end(&mut out)?;
+        if out.len() as u64 > MAX_FILE { return Ok(None); }
     }
-    let report = std::fs::read(&r.report).map_err(|e| e.to_string())?;
+    if src.limit() != 1 { return Err(std::io::ErrorKind::UnexpectedEof.into()); }
+    Ok(Some(out))
+}
+
+fn crash_form(r: &Report, name: &str, token: &str, dll: &str, tail: &[u8]) -> Result<String, String> {
+    let mut file = file_name(&r.report);
+    let report = match bounded_file(&r.report).map_err(|e| e.to_string())? {
+        Some(data) => data,
+        None => {
+            log(&format!("crash report {file}: over size limit, sending context only"));
+            file = format!("Exception_GRPExit_large_{}.txt", stamp(r.modified));
+            b"Report exceeds the upload limit. See attached log for available diagnostics.".to_vec()
+        }
+    };
     let mut form = format!(
         "name={}&token={}&file={}&report={}&v={}",
         crate::core::escape(name),
@@ -289,20 +433,25 @@ fn send_one(game_dir: &Path, r: &Report, name: &str, token: &str, dll: &str) -> 
         form.push_str(&format!("&dll={}", dll));
     }
     if let Some(dump) = &r.dump {
-        match std::fs::metadata(dump).map(|m| m.len()) {
-            Ok(n) if n <= MAX_FILE => {
-                if let Ok(bytes) = std::fs::read(dump) {
-                    form.push_str(&format!("&dumpfile={}&dump={}", crate::core::escape(&file_name(dump)), b64(&bytes)));
-                }
+        match bounded_file(dump) {
+            Ok(Some(bytes)) => {
+                let mut filename = file_name(dump);
+                if filename.ends_with(".dmp") && bytes.starts_with(&[0x1f, 0x8b]) { filename.push_str(".gz"); }
+                form.push_str(&format!("&dumpfile={}&dump={}", crate::core::escape(&filename), b64(&bytes)));
             }
-            Ok(n) => log(&format!("crash report {}: minidump left out ({} bytes)", file, n)),
-            Err(_) => {}
+            Ok(None) => log(&format!("crash report {file}: minidump exceeds upload limit")),
+            Err(e) => log(&format!("crash report {file}: minidump unavailable: {e}")),
         }
     }
-    let tail = log_tail(game_dir, r.modified);
     if !tail.is_empty() {
-        form.push_str(&format!("&log={}", b64(&tail)));
+        form.push_str(&format!("&log={}", b64(tail)));
     }
+    Ok(form)
+}
+
+fn send_one(game_dir: &Path, r: &Report, name: &str, token: &str, dll: &str, saved: Option<Vec<u8>>) -> Result<String, String> {
+    let tail = saved.unwrap_or_else(|| log_tail(game_dir, r.modified));
+    let form = crash_form(r, name, token, dll, &tail)?;
     let resp = ureq::post(&format!("{}/crash", base_url()))
         .timeout(Duration::from_secs(120))
         .set("Content-Type", "application/x-www-form-urlencoded")
@@ -381,6 +530,82 @@ mod tests {
         std::fs::write(dir.join("Exception_0x1_2026_12_01.txt"), b"x").unwrap();
         assert!(exit_report(&dir, started, now, 3).is_none(), "the game's own report goes as before");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_same_run_survives_log_rotation_and_retries_but_is_not_sent_as_another_account() {
+        let dir = std::env::temp_dir().join(format!("grp-snapshot-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ig = dir.join(crate::integrity::DIR);
+        std::fs::create_dir_all(&ig).unwrap();
+        let started = SystemTime::now() - Duration::from_secs(2);
+        let run = "0123456789abcdef";
+        let snap = ig.join(format!("diag-{run}.json"));
+        let data = serde_json::json!({"run":run, "modules":[
+            {"name":"probe.dll", "origin":"other", "sha256":"a".repeat(64), "pdb":"sample.pdb",
+             "signer":"example", "FileVersion":"1.2", "CompanyName":"C:\\Users\\private", "path":"secret"},
+            {"name":"system.dll", "origin":"system", "sha256":"b".repeat(64)}]});
+        std::fs::write(&snap, data.to_string()).unwrap();
+        assert!(module_info(&snap, "0000000000000000").is_none());
+        let log = dir.join("grp-client.log");
+        std::fs::write(&log, b"Crash: stack from first run\n").unwrap();
+        note_exit(&dir, started, -1, run, "player");
+        assert!(!snap.exists());
+        let reports = pending(&dir, &[], SystemTime::now());
+        assert_eq!(reports.len(), 1);
+        let r = &reports[0];
+        std::fs::write(&log, b"unrelated second run").unwrap();
+        assert!(attached_log(r, "other").is_err());
+        let bytes = attached_log(r, "PLAYER").unwrap().unwrap();
+        assert_eq!(bytes, attached_log(r, "player").unwrap().unwrap());
+        assert!(bytes.starts_with(MODULES) && bytes.ends_with(b"Crash: stack from first run\n"));
+        assert!(contains(&bytes, b"sample.pdb") && contains(&bytes, b"example"));
+        for value in ["private", "secret", "system.dll", "second run", "player"] {
+            assert!(!contains(&bytes, value.as_bytes()));
+        }
+        let form = crash_form(r, "player", "token", "abcdef12", &bytes).unwrap();
+        assert!(form.ends_with(&format!("&log={}", b64(&bytes))));
+        assert!(!form.contains("sample.pdb"));
+        clean_expired_context(&dir, SystemTime::now() + MAX_AGE + Duration::from_secs(5));
+        assert!(!saved_log(r).exists() && r.report.exists() && log.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_native_report_keeps_its_bytes_and_log_budget_and_a_clean_exit_discards_the_snapshot() {
+        let dir = std::env::temp_dir().join(format!("grp-native-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bb = dir.join("BloombergReports");
+        let ig = dir.join(crate::integrity::DIR);
+        std::fs::create_dir_all(&bb).unwrap();
+        std::fs::create_dir_all(&ig).unwrap();
+        let run = "1234567890abcdef";
+        let snap = ig.join(format!("diag-{run}.json"));
+        let data = serde_json::json!({"run":run,"modules":[{"name":"probe.dll", "origin":"other", "sha256":"a".repeat(64)}]});
+        std::fs::write(&snap, data.to_string()).unwrap();
+        let start = SystemTime::now() - Duration::from_secs(2);
+        note_exit(&dir, start, 0, run, "player");
+        assert!(!snap.exists() && pending(&dir, &[], SystemTime::now()).is_empty());
+        std::fs::write(&snap, data.to_string()).unwrap();
+        std::fs::write(dir.join("grp-client.log"), vec![b'x'; MAX_LOG + 1]).unwrap();
+        std::fs::write(bb.join("Exception_testreport.breport"), b"BIN8").unwrap();
+        std::fs::write(bb.join("Exception_otherreport.breport"), FOREIGN_ENV).unwrap();
+        note_exit(&dir, start, 1, run, "player");
+        let reports = pending(&dir, &[], SystemTime::now());
+        assert_eq!(reports.len(), 1);
+        let r = &reports[0];
+        assert!(!bb.join("Exception_otherreport.breport.grp-log").exists());
+        let log = attached_log(r, "player").unwrap().unwrap();
+        assert_eq!(log.len(), MAX_LOG);
+        assert!(log.starts_with(MODULES) && log.ends_with(b"xxx"));
+        assert_eq!(bounded_file(&r.report).unwrap().unwrap(), b"BIN8");
+        let large = vec![42u8; MAX_FILE as usize + 1];
+        std::fs::write(&r.report, &large).unwrap();
+        let compressed = bounded_file(&r.report).unwrap().unwrap();
+        let mut decoded = vec![];
+        flate2::read::GzDecoder::new(&compressed[..]).read_to_end(&mut decoded).unwrap();
+        assert_eq!(decoded, large);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

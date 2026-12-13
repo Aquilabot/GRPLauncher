@@ -17,9 +17,13 @@ only when you use it:
 - **Crash reports** (since version 27): when the game has crashed, its own crash reporter leaves a report in the
   game folder (`BloombergReports/Exception_*`, sometimes with a minidump: a snapshot of the game's memory at the
   crash). After you sign in and after the game closes, the launcher sends each new report once to the server
-  (`POST /crash`) with your session token, its minidump when there is one (up to 2 MB), the last 200 lines of
+  (`POST /crash`) with your session token, its minidump when there is one (up to 2 MiB after compression), up to 200 lines of
   `grp-client.log` (what the client improvements did) and the first 8 characters of the hash of `version.dll`, so the
-  server's operators can find out why it closed. Reports older than 14 days are not sent. `crash-sent.txt` next to
+  server's operators can find out why it closed. From version 47, the crash log can include the modules seen in that
+  run of the game, their file names, sizes, hashes, load addresses, version and build identifiers, symbol file names
+  and embedded signer names. This inventory omits local paths. It is discarded on a normal exit. If the game leaves
+  no report, the launcher can send the exit code, elapsed time and up to 1 MiB of the game log instead.
+  Reports older than 14 days are not sent. `crash-sent.txt` next to
   `settings.txt` lists the ones that went; `crashreports=0` in `settings.txt` turns this off.
 
 - **Anonymous usage data** (since version 28; on by default, *Anonymous usage data* in the settings turns it off):

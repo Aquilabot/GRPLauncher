@@ -547,7 +547,8 @@ fn main() {
     if let Some(session) = arg(&args, "--session") {
         let dir = arg(&args, "--gamedir").map(std::path::PathBuf::from).unwrap_or_else(core::default_game_dir);
         let tunnel_on = std::env::var("GRP_TUNNEL").ok().as_deref() == Some("1");
-        if let Err(e) = core::run_game(&dir, &session, tunnel_on, &|_, _| {}, &|| {}) {
+        let crash_run = std::env::var("GRP_CRASH_RUN").unwrap_or_default();
+        if let Err(e) = core::run_game(&dir, &session, tunnel_on, &crash_run, &|_, _| {}, &|| {}) {
             core::log(&format!("failed: {}", e));
             std::process::exit(1);
         }

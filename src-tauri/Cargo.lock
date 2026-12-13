@@ -1572,10 +1572,11 @@ dependencies = [
 
 [[package]]
 name = "grp-launcher"
-version = "0.46.0"
+version = "0.47.0"
 dependencies = [
  "cab",
  "ed25519-dalek",
+ "flate2",
  "grp-tunnel",
  "hex",
  "pbkdf2",
