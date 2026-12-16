@@ -77,9 +77,6 @@ if [ "${1:-}" = publish ]; then
   else
     git tag -a "$semver" -m "Launcher $version ($semver)"
     git push origin "refs/tags/$semver"
-    if git remote get-url github > /dev/null 2>&1; then
-      git push github HEAD:refs/heads/master "refs/tags/$semver"
-    fi
     echo "tagged $semver: the GitHub release workflow builds and publishes it"
   fi
 fi
