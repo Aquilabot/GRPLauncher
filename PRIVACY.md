@@ -43,8 +43,12 @@ only when you use it:
 
 - **Anti-cheat**: to play, the launcher sends anti-cheat data tied to your account: a machine fingerprint (salted
   hashes of the OS machine id, the board's UUID and serials, the disk serial, physical MACs, NVIDIA GPU UUIDs and an
-  install id), the modules loaded in the game, the game's executable memory and threads that belong to no module, and
-  integrity checks (with the GPU vendor).
+  install id), the modules loaded in the game (for modules from outside the game and Windows: their folder with your
+  user name removed, and who signed them), the game's executable memory and threads that belong to no module, and
+  integrity checks (with the GPU vendor). When a module says it is signed by a publisher the server trusts (Microsoft,
+  Valve, an antivirus or overlay vendor), the server may ask the launcher for that file, or the Windows catalog that
+  signs it, to check the signature itself. It asks only for files signed by such a publisher, never for your own
+  files, deletes a file once it is checked, and keeps one that fails the check for 90 days.
 - No third-party code in the game process; common overlays are fine.
 
 As with any connection, the server sees your IP address; it keeps it in its access log.

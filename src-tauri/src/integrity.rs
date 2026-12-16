@@ -281,6 +281,13 @@ mod upload {
             if c == "." || c.contains(['/', ':']) {
                 return None;
             }
+            if c.eq_ignore_ascii_case("%USERNAME%") {
+                p.push(resolve("USERNAME")?);
+                continue;
+            }
+            if c.contains('%') {
+                return None;
+            }
             p.push(c);
         }
         Some(p)
@@ -381,6 +388,7 @@ mod upload {
             "APPDATA" => var("APPDATA"),
             "TEMP" => var("TEMP").or_else(|| Some(std::env::temp_dir())),
             "USERPROFILE" => var("USERPROFILE"),
+            "USERNAME" => var("USERNAME").filter(|n| n.components().count() == 1),
             d if d.len() == 2 && d.as_bytes()[0].is_ascii_alphabetic() && d.ends_with(':') => Some(PathBuf::from(format!("{}\\", d))),
             _ => None,
         }
@@ -522,6 +530,7 @@ mod tests {
             "WINDIR" => Some(root.join("windows")),
             "GAME" => Some(root.join("game")),
             "C:" => Some(root.join("c")),
+            "USERNAME" => Some(PathBuf::from("player")),
             _ => None,
         }
     }
@@ -563,6 +572,9 @@ mod tests {
         assert_eq!(expand(r"\\server\share\", &r), None);
         assert_eq!(expand(r"system32\", &r), None);
         assert_eq!(expand(r"d:\x\", &r), None);
+        assert_eq!(expand(r"c:\games\%USERNAME%\tools\", &r), Some(root.join("c").join("games").join("player").join("tools")));
+        assert_eq!(expand(r"c:\%USERPROFILE%\tools\", &r), None);
+        assert_eq!(expand(r"c:\a%b\", &r), None);
     }
 
     #[test]
