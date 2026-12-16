@@ -1481,7 +1481,6 @@ pub struct ClientMods {
     pub max_fps: Option<u32>,
     pub fov: Option<u32>,
     pub focal_length: bool,
-    pub replay_ui: bool,
     pub ads_mult: Option<f32>,
     pub scope_mult: Option<f32>,
     pub side_keys: [String; 2],
@@ -1533,12 +1532,11 @@ pub fn client_mods_on() -> bool {
     std::env::var_os("GRP_NO_CLIENT_MODS").is_none()
 }
 
-pub fn client_mods(on: bool, max_fps: &str, fov: &str, focal_length: bool, replay_ui: bool, ads_mult: &str, scope_mult: &str, side_keys: [&str; 2]) -> Option<ClientMods> {
+pub fn client_mods(on: bool, max_fps: &str, fov: &str, focal_length: bool, ads_mult: &str, scope_mult: &str, side_keys: [&str; 2]) -> Option<ClientMods> {
     on.then(|| ClientMods {
         max_fps: max_fps.trim().parse().ok(),
         fov: parse_fov(fov),
         focal_length,
-        replay_ui,
         ads_mult: parse_mult(ads_mult),
         scope_mult: parse_mult(scope_mult),
         side_keys: side_keys.map(parse_side_key),
@@ -1562,7 +1560,6 @@ fn format_client_ini(m: &ClientMods, old: &str) -> String {
         ("ScopeMultiplier", scope),
         ("SideButton1", m.side_keys[0].clone()),
         ("SideButton2", m.side_keys[1].clone()),
-        ("ReplayUi", if m.replay_ui { "1" } else { "0" }.to_string()),
         ("Telemetry", if m.telemetry { "1" } else { "0" }.to_string()),
     ];
     merge_client_ini(old, &managed)
@@ -1678,11 +1675,10 @@ fn set_client_mods(vault_key: Option<&str>, game_dir: &Path, mods: Option<Client
     let max_fps = m.max_fps.map(|n| n.to_string()).unwrap_or_else(|| "auto".into());
     let fov = m.fov.map(|n| n.to_string()).unwrap_or_else(|| "stock".into());
     log(&format!(
-        "client improvements on: max fps {}, fov {}, focal {}, replay ui {}, ads {:.2}, scope {:.2}, side buttons '{}' '{}'",
+        "client improvements on: max fps {}, fov {}, focal {}, ads {:.2}, scope {:.2}, side buttons '{}' '{}'",
         max_fps,
         fov,
         if m.focal_length { 1 } else { 0 },
-        if m.replay_ui { 1 } else { 0 },
         m.ads_mult.unwrap_or(1.0),
         m.scope_mult.unwrap_or(1.0),
         m.side_keys[0],
@@ -2784,8 +2780,8 @@ mod tests {
 
     #[test]
     fn client_ini_keeps_what_the_launcher_does_not_manage() {
-        let m = client_mods(true, "144", "", false, false, "", "", ["", ""]).unwrap();
-        let old = "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nmaxfps=60\r\nReplayToggle=F5\r\nMAXFPS=75\r\nReplayUi=1\r\n\r\n[Tail]\r\nx=y\r\n";
+        let m = client_mods(true, "144", "", false, "", "", ["", ""]).unwrap();
+        let old = "; mine\r\n[Other]\r\nMaxFps=1\r\n[client]\r\nviewerbar=0\r\nmaxfps=60\r\nReplayToggle=F5\r\nMAXFPS=75\r\nReplayUi=0\r\n\r\n[Tail]\r\nx=y\r\n";
         let new = format_client_ini(&m, old);
         assert_eq!(
             new,
@@ -2799,23 +2795,22 @@ mod tests {
 
     #[test]
     fn formats_client_ini_with_phase2_options() {
-        let m = client_mods(true, "144", "100", true, true, "1,25", "0.75", ["f", "Key_numpad1"]).unwrap();
+        let m = client_mods(true, "144", "100", true, "1,25", "0.75", ["f", "Key_numpad1"]).unwrap();
         assert_eq!(m.max_fps, Some(144));
         assert_eq!(m.fov, Some(100));
         assert!(m.focal_length);
-        assert!(m.replay_ui);
         assert_eq!(m.ads_mult, Some(1.25));
         assert_eq!(m.scope_mult, Some(0.75));
         assert_eq!(
             format_client_ini(&m, ""),
-            "[Client]\r\nMaxFps=144\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=100\r\nFocalLengthScaling=1\r\nAdsMultiplier=1.25\r\nScopeMultiplier=0.75\r\nSideButton1=F\r\nSideButton2=Numpad1\r\nReplayUi=1\r\nTelemetry=1\r\n"
+            "[Client]\r\nMaxFps=144\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=100\r\nFocalLengthScaling=1\r\nAdsMultiplier=1.25\r\nScopeMultiplier=0.75\r\nSideButton1=F\r\nSideButton2=Numpad1\r\nTelemetry=1\r\n"
         );
-        let def = client_mods(true, "", "", false, true, "", "", ["", "F13\r\nMaxFps=1"]).unwrap();
+        let def = client_mods(true, "", "", false, "", "", ["", "F13\r\nMaxFps=1"]).unwrap();
         assert_eq!(
             format_client_ini(&def, ""),
-            "[Client]\r\nMaxFps=\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nReplayUi=1\r\nTelemetry=1\r\n"
+            "[Client]\r\nMaxFps=\r\nUnlockResolutions=1\r\nUnlockMouseCap=1\r\nFov=\r\nFocalLengthScaling=0\r\nAdsMultiplier=1.0\r\nScopeMultiplier=1.0\r\nSideButton1=\r\nSideButton2=\r\nTelemetry=1\r\n"
         );
-        assert_eq!(client_mods(false, "144", "100", true, true, "1.5", "0.5", ["F", "C"]), None);
+        assert_eq!(client_mods(false, "144", "100", true, "1.5", "0.5", ["F", "C"]), None);
         assert_eq!(parse_killcam_pref(r#"{"killcam":false,"auto_disabled":true,"reason":"slow"}"#), Some(false));
         assert_eq!(parse_killcam_pref(r#"{"killcam":true}"#), Some(true));
         assert_eq!(parse_killcam_pref("ERR path"), None);
