@@ -2378,7 +2378,7 @@ fn set_wine_app_overrides(dxvk: bool, shader_compiler: bool) -> Result<(), Strin
 }
 
 #[cfg(windows)]
-fn wine_version() -> Option<String> {
+pub(crate) fn wine_version() -> Option<String> {
     use std::ffi::{c_char, CStr};
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
     type WineGetVersion = unsafe extern "C" fn() -> *const c_char;
